@@ -108,6 +108,13 @@ export function startClient(document: Document, initialEvents: ShownEvent[], cre
   // Let deferred timeline rows settle before the first paint's final scroll position.
   document.defaultView?.requestAnimationFrame(() => { if (replay.isLive()) followLatest(); });
 
+  // Coaching notes link to the exact recorded event, preserving the viewer's visibility.
+  const requestedSeq = new URLSearchParams(document.defaultView?.location?.search ?? "").get("seq");
+  if (requestedSeq !== null && /^\d+$/.test(requestedSeq)) {
+    const seq = Number(requestedSeq);
+    if (Number.isSafeInteger(seq) && seq >= 0 && seq <= latestSeq) void replay.select(seq);
+  }
+
   if (finished) {
     connectionStatus("Match complete");
     return;

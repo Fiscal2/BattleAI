@@ -3,6 +3,7 @@ import { openStore } from "../../src/store/db.js";
 import { fold, gameById } from "../../src/rules/index.js";
 import type { GameId, Seat } from "../../src/rules/types.js";
 import argon2 from "argon2";
+import { randomUUID } from "node:crypto";
 
 // Disposable browser fixtures only: no saved database, provider or account is used.
 const store = openStore(":memory:");
@@ -65,8 +66,15 @@ let recoveryCalls = 0;
 let fail!: () => void, release!: () => void;
 const failureGate = new Promise<void>(resolve => { fail = resolve; });
 const recoveryGate = new Promise<void>(resolve => { release = resolve; });
+const coachingCoaches = new Set<string>();
 const app = createApp({ store, hub, env: { MODEL_BASE_URL: "http://not-contacted", MODEL_API_KEY: "fixture", MODEL_NAME: "scripted-fixture" }, complete: async messages => {
   const prompt = messages.find(message => message.role === "user")!.content;
+  const snapshot = JSON.parse(/^coaching: (.*)$/m.exec(prompt)![1]);
+  const owner = store.db.prepare("SELECT coach_id FROM agent_versions WHERE id = ?").get(snapshot.versionId ?? null) as { coach_id: string } | undefined;
+  if (snapshot.context === "coaching-tools-fixture" || (owner && coachingCoaches.has(owner.coach_id))) {
+    const legal = /^legal: (.*)$/m.exec(prompt);
+    return { content: JSON.stringify(legal ? JSON.parse(legal[1])[0] : placement) };
+  }
   if (prompt.includes("recovery-fixture")) {
     recoveryCalls++;
     if (recoveryCalls === 1) { await failureGate; throw new Error("private provider error: never expose"); }
@@ -75,6 +83,12 @@ const app = createApp({ store, hub, env: { MODEL_BASE_URL: "http://not-contacted
   return new Promise<never>(() => {});
 } });
 app.get("/__test/fixtures", async () => ({ ids, sessions: coaches.map(coach => store.createSession(coach.id)), firstSeats: Object.fromEntries(Object.entries(ids).map(([key,id]) => [key, store.getMatch(id)!.first_seat])), recoveryCalls }));
+app.post("/__test/coaching-tools", async () => {
+  const coach = store.createCoach({ email: `coaching-${randomUUID()}@example.test`, displayName: "Coaching fixture", passwordHash: fixtureHash });
+  coachingCoaches.add(coach.id);
+  store.saveAgent(coach.id, { persona: "Patient coaching fixture", playbook: "Check legal moves", context: "coaching-tools-fixture" });
+  return { session: store.createSession(coach.id), versionId: store.getAgent(coach.id).version_id };
+});
 function step(id: string) {
   const match = store.getMatch(id)!;
   const game = gameById(match.game_id)!;

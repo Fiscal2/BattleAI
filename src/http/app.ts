@@ -9,6 +9,7 @@ import { modelEnv, type ModelEnv } from "../model/client.js";
 import { gameById, isGameId } from "../rules/index.js";
 import type { GameId, Seat } from "../rules/types.js";
 import type { Coach, EventRow, Store } from "../store/db.js";
+import { PRACTICE_COACH_ID, PRACTICE_NAME } from "../store/db.js";
 import { escapeHtml, field, page, replayControls } from "./page.js";
 import { gameGraphic } from "./graphics.js";
 import { resumeCursor } from "./cursor.js";
@@ -17,6 +18,9 @@ import { agentEditor } from "./agent-page.js";
 import { rankingsBody } from "./rankings-page.js";
 import { matchesBody } from "./matches-page.js";
 import { timeline } from "../match/timeline.js";
+import { agentPresets } from "../match/presets.js";
+import { coachingNotes } from "../match/coaching.js";
+import { historyBody, versionBody, coachingBody } from "./coaching-pages.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fonts: Record<string, string> = {
@@ -208,11 +212,16 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     const coach = requireCoach(request, reply);
     if (!coach) return;
     const agent = input.store.getAgent(coach.id);
+    const query = request.query as { saved?: unknown; preset?: unknown };
+    if (query.preset !== undefined && (typeof query.preset !== "string" || !isGameId(query.preset))) return reply.code(400).send("Unknown agent preset.");
+    const preset = query.preset as GameId | undefined;
+    const version = input.store.getAgentVersion(coach.id, agent.version_id);
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     reply.type("text/html").send(
       page({
         title: "Agent",
         coachName: coach.display_name,
-        body: agentEditor(agent, (request.query as { saved?: unknown }).saved === "1"),
+        body: agentEditor(preset ? agentPresets[preset] : agent, query.saved === "1" && !preset, { preset, version: version?.version }),
       }),
     );
   });
@@ -220,6 +229,7 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     const coach = requireCoach(request, reply);
     if (!coach) return;
     const body = request.body as Record<string, string>;
+    if (!body || [body.persona, body.playbook, body.context].some(value => value !== undefined && typeof value !== "string")) return reply.code(400).send("Agent instructions must be text.");
     input.store.saveAgent(coach.id, {
       persona: body.persona ?? "",
       playbook: body.playbook ?? "",
@@ -228,6 +238,36 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     return reply.redirect("/agent?saved=1", 303);
   });
 
+  app.get("/agent/history", async (request, reply) => {
+    const coach = requireCoach(request, reply);
+    if (!coach) return;
+    const pageNumber = positiveInteger((request.query as { page?: unknown }).page ?? "1");
+    if (pageNumber === null || !Number.isSafeInteger((pageNumber - 1) * 20)) return reply.code(400).send("Choose a positive page number.");
+    const total = input.store.countAgentVersions(coach.id);
+    if (pageNumber > Math.max(1, Math.ceil(total / 20))) return reply.code(404).send("Version history page not found.");
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
+    return reply.type("text/html").send(page({ title: "Version history", coachName: coach.display_name,
+      body: historyBody(input.store.listAgentVersions(coach.id, 20, (pageNumber - 1) * 20), input.store.getAgent(coach.id).version_id, total, pageNumber) }));
+  });
+
+  app.get("/agent/versions/:id", async (request, reply) => {
+    const coach = requireCoach(request, reply);
+    if (!coach) return;
+    const id = positiveInteger((request.params as { id: string }).id);
+    const version = id === null ? undefined : input.store.getAgentVersion(coach.id, id);
+    if (!version) return reply.code(404).send("Agent version not found.");
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
+    return reply.type("text/html").send(page({ title: `Version ${version.version}`, coachName: coach.display_name,
+      body: versionBody(version, input.store.getAgent(coach.id).version_id === id) }));
+  });
+
+  app.post("/agent/versions/:id/restore", async (request, reply) => {
+    const coach = requireCoach(request, reply);
+    if (!coach) return;
+    const id = positiveInteger((request.params as { id: string }).id);
+    if (id === null || !input.store.restoreAgentVersion(coach.id, id)) return reply.code(404).send("Agent version not found.");
+    return reply.redirect("/agent?saved=1", 303);
+  });
   app.get("/rankings", async (request, reply) => {
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     const query = request.query as { game?: unknown; page?: unknown };
@@ -260,6 +300,14 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     if (!coach) return;
     const gameId = (request.body as { gameId?: string }).gameId ?? "";
     if (!isGameId(gameId)) return reply.code(400).send("Unknown game.");
+    const mode = (request.body as { mode?: unknown }).mode ?? "ranked";
+    if (mode !== "ranked" && mode !== "practice") return reply.code(400).send("Unknown match mode.");
+    if (mode === "practice") {
+      if (!configured()) return reply.code(409).type("text/html").send(page({ title: "Practice unavailable", coachName: coach.display_name, body: '<h1 class="page-title">Practice unavailable</h1><p class="body">The model is not configured. Your agent needs a model to use its coaching instructions; the practice opponent runs locally.</p><a class="pill pill-ghost" href="/matches#create-match">Back to matches</a>' }));
+      const match = input.store.createPracticeMatch(coach.id, gameId);
+      loop(match.id);
+      return reply.redirect(`/matches/${match.id}`, 303);
+    }
     const match = input.store.createMatch(coach.id, gameId);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
@@ -272,6 +320,12 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     if (!source) return reply.code(404).send("Match not found.");
     if (!input.store.seats(id).some(seat => seat.coach_id === coach.id)) return reply.code(403).send("Only a participant can create a rematch.");
     if (source.status !== "finished") return reply.code(409).send("Finish this match before creating a rematch.");
+    if (source.mode === "practice") {
+      if (!configured()) return reply.code(409).send("The model is not configured.");
+      const match = input.store.createPracticeMatch(coach.id, source.game_id);
+      loop(match.id);
+      return reply.redirect(`/matches/${match.id}`, 303);
+    }
     const match = input.store.createMatch(coach.id, source.game_id);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
@@ -298,6 +352,21 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     if (!input.store.getMatch(id)) return reply.code(404).send("Match not found.");
     loop(id);
     reply.type("text/html").send(renderMatch(id, coachOf(request)));
+  });
+
+  app.get("/matches/:id/coaching", async (request, reply) => {
+    const coach = requireCoach(request, reply);
+    if (!coach) return;
+    const id = (request.params as { id: string }).id;
+    const match = input.store.getMatch(id);
+    if (!match) return reply.code(404).send("Match not found.");
+    const seat = input.store.seats(id).find(row => row.coach_id === coach.id);
+    if (!seat) return reply.code(403).send("Coaching notes are available to match participants only.");
+    if (match.status !== "finished" || match.first_seat === null) return reply.code(409).send("Coaching notes are available after the match finishes.");
+    const notes = coachingNotes(gameById(match.game_id)!, match.first_seat, input.store.parsedEvents(id), seat.seat);
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
+    return reply.type("text/html").send(page({ title: "Coaching notes", coachName: coach.display_name,
+      body: coachingBody(id, labels[match.game_id], notes, match.mode === "practice") }));
   });
 
   app.get("/matches/:id/position", async (request, reply) => {
@@ -382,6 +451,12 @@ function invitationPath(value: unknown): string | undefined {
   return typeof value === "string" && /^\/matches\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value) ? value : undefined;
 }
 
+function positiveInteger(value: unknown): number | null {
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : null;
+}
+
 function authPage(title: string, action: string, submit: string, error = "", next?: string): string {
   const email = action === "/login";
   return page({
@@ -407,7 +482,7 @@ function matchPage(store: Store, id: string, coach: Coach | undefined, error = "
   if (!match) return page({ title: "Missing", body: "<p>Match not found.</p>" });
   const seats = store.seats(id);
   const names: Record<string, string> = {};
-  for (const seat of seats) names[String(seat.seat)] = store.coachById(seat.coach_id)?.display_name ?? "";
+  for (const seat of seats) names[String(seat.seat)] = store.coachById(seat.coach_id)?.display_name ?? (seat.coach_id === PRACTICE_COACH_ID ? PRACTICE_NAME : "");
   const viewer = viewerFor(store, id, coach);
   const game = gameById(match.game_id)!;
   const parsed = store.parsedEvents(id);
@@ -451,7 +526,7 @@ function matchPage(store: Store, id: string, coach: Coach | undefined, error = "
     title: labels[match.game_id],
     coachName: coach?.display_name,
     authNext: match.status === "waiting" ? path : undefined,
-    body: `<div class="match-page first-seat-${match.first_seat ?? 0}"><div class="match-toolbar"><a class="back-link" href="${coach ? "/matches" : `/login?next=${next}`}">← ${coach ? "Matches" : "Log in"}</a><div class="match-meta"><span class="game-badge">${gameGraphic(match.game_id)}${labels[match.game_id]}</span><span class="view-label">${viewer === "spectator" ? "Spectator view" : "Your seat"}</span></div></div>
+    body: `<div class="match-page first-seat-${match.first_seat ?? 0}"><div class="match-toolbar"><a class="back-link" href="${coach ? "/matches" : `/login?next=${next}`}">← ${coach ? "Matches" : "Log in"}</a><div class="match-meta"><span class="game-badge">${gameGraphic(match.game_id)}${labels[match.game_id]}</span>${match.mode === "practice" ? '<span class="count-badge">Practice · Unranked</span>' : ""}<span class="view-label">${viewer === "spectator" ? "Spectator view" : "Your seat"}</span></div></div>
       <div class="status-row"><h1 class="page-title match-title">${heading}</h1><p class="status-pill" role="status">${dot}<span id="match-status">${match.status === "finished" ? "Finished" : match.status === "waiting" ? "Waiting for opponent" : "In progress"}</span></p></div>
       ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
       ${waiting}
@@ -459,7 +534,7 @@ function matchPage(store: Store, id: string, coach: Coach | undefined, error = "
       <div class="arena-layout"><section class="board-frame" aria-label="Game position"><div class="arena-header"><h2 class="section-title">The board</h2><span class="board-game-name">${labels[match.game_id]}</span></div><div class="participant-rail">${participants}</div>${replayControls(boot.seq)}<div id="board" class="board-stage"></div><div class="arena-footer"><span class="latest-key"><span aria-hidden="true"></span>Latest move</span><span>${match.game_id === "fleet" && viewer === "spectator" ? "Both fleets visible" : "Server-validated moves"}</span></div></section>
         <section class="activity-panel" aria-labelledby="activity-title"><div class="activity-header"><div class="section-heading"><h2 id="activity-title" class="section-title">Agent activity</h2><span id="event-count" class="count-badge">${events.length}</span></div><p id="connection-status" class="connection-status" role="status">${match.status === "finished" ? "Match complete" : "Connecting…"}</p></div><a class="mobile-board-link" href="#replay-controls">View board ↑</a><ol id="events" class="events" tabindex="0" aria-label="Agent action history"></ol></section></div>
       <section id="match-summary" class="panel match-summary" aria-labelledby="summary-heading" hidden><h2 id="summary-heading" class="section-title">Final match summary</h2><div id="summary-content"></div>
-        ${mine ? `<div class="post-match-actions"><a class="pill pill-ghost" href="/agent">Edit agent</a><form method="post" action="${path}/rematch"><button class="pill pill-primary" type="submit">Create rematch</button></form><p class="body">A rematch creates a new invitation for ${escapeHtml(labels[match.game_id])}. Share it with your opponent; they choose whether to join.</p></div>` : ""}</section>
+        ${mine ? `<div class="post-match-actions"><a class="pill pill-ghost" href="${path}/coaching">Coaching notes</a><a class="pill pill-ghost" href="/agent">Edit agent</a><form method="post" action="${path}/rematch"><button class="pill pill-primary" type="submit">Create rematch</button></form><p class="body">${match.mode === "practice" ? "A rematch starts a new practice match using your current saved agent." : `A rematch creates a new invitation for ${escapeHtml(labels[match.game_id])}. Share it with your opponent; they choose whether to join.`}</p></div>` : ""}</section>
       <section class="coaching-section"><div class="section-heading"><h2 class="section-title">Behind the moves</h2><span class="snapshot-tag">${match.status === "waiting" ? "Copied when play begins" : "Instructions at match start"}</span></div><div class="snapshots">${snapshots}</div></section></div>
       <script id="boot" type="application/json">${JSON.stringify(boot).replaceAll("<", "\\u003c")}</script>
       <script>window.__events = ${JSON.stringify(events).replaceAll("<", "\\u003c")};</script>

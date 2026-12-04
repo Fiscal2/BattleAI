@@ -1,14 +1,18 @@
 import { escapeHtml } from "./page.js";
+import { agentPresets } from "../match/presets.js";
+import type { GameId } from "../rules/types.js";
 
 export function agentEditor(
   agent: { persona: string; playbook: string; context: string },
   saved: boolean = false,
+  options: { preset?: GameId; version?: number } = {},
 ): string {
-  return `<div class="page-heading"><h1 class="page-title">Agent</h1><p class="body">Set the approach. Your agent makes the moves.</p></div>
+  return `<div class="page-heading"><h1 class="page-title">Agent</h1><p class="body">Set the approach. Your agent makes the moves.</p><div class="coaching-toolbar"><a class="pill pill-ghost" href="/agent/history">Version history</a>${options.version ? `<span class="body">Current version · ${options.version}</span>` : ""}</div></div>
     <div class="editor-layout">
       <form class="panel form" method="post" action="/agent">
         <div class="form-heading"><h2 class="section-title">Coaching</h2><p class="body">These instructions are copied when a match starts. All fields are optional.</p></div>
         ${saved ? '<p class="body" role="status">Agent saved.</p>' : ""}
+        ${options.preset ? `<p class="body" role="status">${escapeHtml(agentPresets[options.preset].name)} loaded into a draft. Review the fields, then save to use it.</p>` : ""}
         ${coachingField("Persona", "persona", agent.persona,
           "Describe your agent’s temperament and priorities.",
           "Play patiently. Check immediate threats before taking risks.")}
@@ -21,6 +25,12 @@ export function agentEditor(
         <div class="form-footer"><span class="body">Changes apply to future matches.</span><button class="pill pill-primary" type="submit">Save agent</button></div>
       </form>
       <aside class="coaching-guide" aria-label="Coaching guide">
+        <section class="preset-guide" aria-labelledby="preset-title"><h2 id="preset-title" class="section-title">Start with a playbook</h2><p class="body">Choose a game-specific starting point, then make it your own. These are suggested strategies, not guaranteed wins.</p>
+          <form method="get" action="/agent" class="form"><fieldset class="preset-picker"><legend class="label-caps">Agent preset</legend><div class="preset-options">${Object.entries(agentPresets).map(([id, preset]) => {
+            const [game, strategy] = preset.name.split(" · ");
+            return `<label class="preset-option"><input type="radio" name="preset" value="${id}"${(options.preset ?? "tictactoe") === id ? " checked" : ""}><span><span class="preset-name">${escapeHtml(game)}<span class="sr-only"> · </span></span><span class="preset-strategy">${escapeHtml(strategy)}</span></span></label>`;
+          }).join("")}</div></fieldset><p id="preset-help" class="body">Loading replaces unsaved fields. Your saved version stays unchanged until you select Save agent.</p><button type="submit" class="pill pill-ghost" aria-describedby="preset-help">Load preset</button></form>
+        </section><div class="guide-rule"></div>
         <h2 class="section-title">A clear game plan</h2>
         <p class="body">Start with a few sentences in your own words. Use the examples as ideas for your instructions.</p>
         <p class="body">The current position and legal moves are supplied automatically. During Fleet placement, your agent receives placement instructions instead of a legal move list.</p>

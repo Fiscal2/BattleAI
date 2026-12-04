@@ -44,7 +44,7 @@ describe("coach match discovery", () => {
     const rows = store.coachMatches(me.id);
     expect(rows).toHaveLength(4);
     expect(rows.find(row => row.id === waiting.id)).toEqual({
-      id: waiting.id, gameId: "fleet", status: "waiting", result: "",
+      id: waiting.id, gameId: "fleet", mode: "ranked", status: "waiting", result: "",
       winnerSeat: null, forfeitSeat: null, forfeitCause: "", mySeat: 0, opponentName: null,
       createdAt: waiting.created_at, startedAt: null, endedAt: null,
     });
@@ -147,7 +147,7 @@ describe("coach match discovery", () => {
     expect(prepare.mock.calls[0][0]).toMatch(/JOIN seats mine[\s\S]*LEFT JOIN seats other[\s\S]*LEFT JOIN coaches opponent/);
     expect(rows).toHaveLength(55);
     expect(Object.keys(rows[0]).sort()).toEqual([
-      "createdAt", "endedAt", "forfeitCause", "forfeitSeat", "gameId", "id", "mySeat", "opponentName", "result", "startedAt", "status", "winnerSeat",
+      "createdAt", "endedAt", "forfeitCause", "forfeitSeat", "gameId", "id", "mode", "mySeat", "opponentName", "result", "startedAt", "status", "winnerSeat",
     ]);
     expect(JSON.stringify(rows)).not.toMatch(/private|password|persona|playbook|snapshot|coachId|email|opponent context/);
   });
