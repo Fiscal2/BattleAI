@@ -4,6 +4,9 @@ import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { GameId, Seat } from "../rules/types.js";
 
+export const PRACTICE_COACH_ID = "practice-opponent";
+export const PRACTICE_NAME = "Practice opponent";
+
 export type Coach = {
   id: string;
   email: string;
@@ -25,15 +28,38 @@ export type RankingRow = {
 
 export type AgentRow = {
   coach_id: string;
+  version_id: number;
   persona: string;
   playbook: string;
   context: string;
   updated_at: string;
 };
 
+export type AgentVersion = {
+  id: number;
+  coach_id: string;
+  version: number;
+  persona: string;
+  playbook: string;
+  context: string;
+  created_at: string;
+};
+
+export type AgentVersionResults = AgentVersion & {
+  rankedPlayed: number;
+  rankedWins: number;
+  rankedLosses: number;
+  rankedDraws: number;
+  practicePlayed: number;
+  practiceWins: number;
+  practiceLosses: number;
+  practiceDraws: number;
+};
+
 export type MatchRow = {
   id: string;
   game_id: GameId;
+  mode: "ranked" | "practice";
   status: "waiting" | "active" | "finished";
   first_seat: Seat | null;
   result: "" | "decided" | "draw" | "forfeit";
@@ -48,6 +74,7 @@ export type MatchRow = {
 export type CoachMatch = {
   id: string;
   gameId: GameId;
+  mode: MatchRow["mode"];
   status: MatchRow["status"];
   result: MatchRow["result"];
   winnerSeat: Seat | null;
@@ -76,6 +103,7 @@ export type EventRow = {
 };
 
 export type Snapshot = {
+  versionId?: number;
   persona: string;
   playbook: string;
   context: string;
@@ -101,6 +129,16 @@ CREATE TABLE IF NOT EXISTS agents (
   playbook TEXT NOT NULL,
   context TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_versions (
+  id INTEGER PRIMARY KEY,
+  coach_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  persona TEXT NOT NULL,
+  playbook TEXT NOT NULL,
+  context TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (coach_id, version)
 );
 CREATE TABLE IF NOT EXISTS matches (
   id TEXT PRIMARY KEY,
@@ -136,7 +174,26 @@ export function openStore(path: string) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
   db.pragma("foreign_keys = ON");
-  db.exec(SCHEMA);
+  // Schema discovery and backfill share a write lock, including on concurrent opens.
+  db.transaction(() => {
+    db.exec(SCHEMA);
+    const columns = (table: string) => (db.pragma(`table_info(${table})`) as Array<{ name: string }>).map(row => row.name);
+    if (!columns("matches").includes("mode")) {
+      db.exec("ALTER TABLE matches ADD COLUMN mode TEXT NOT NULL DEFAULT 'ranked' CHECK (mode IN ('ranked', 'practice'))");
+    }
+    if (!columns("agents").includes("version_id")) {
+      db.exec("ALTER TABLE agents ADD COLUMN version_id INTEGER REFERENCES agent_versions(id)");
+    }
+    db.exec(`
+      INSERT INTO agent_versions (coach_id, version, persona, playbook, context, created_at)
+      SELECT coach_id, 1, persona, playbook, context, updated_at FROM agents WHERE version_id IS NULL;
+      UPDATE agents SET version_id = (
+        SELECT id FROM agent_versions WHERE agent_versions.coach_id = agents.coach_id AND version = 1
+      ) WHERE version_id IS NULL;
+      CREATE INDEX IF NOT EXISTS seats_coach_version ON seats (coach_id, json_extract(snapshot_json, '$.versionId'), match_id);
+      CREATE INDEX IF NOT EXISTS agent_versions_owner_id ON agent_versions (coach_id, id);
+    `);
+  }).immediate();
   const now = () => new Date().toISOString();
 
   const insertCoach = db.prepare(
@@ -144,9 +201,36 @@ export function openStore(path: string) {
      VALUES (@id, @email, @password_hash, @display_name, @created_at)`,
   );
   const insertAgent = db.prepare(
-    `INSERT INTO agents (coach_id, persona, playbook, context, updated_at)
-     VALUES (?, '', '', '', ?)`,
+    `INSERT INTO agents (coach_id, persona, playbook, context, updated_at, version_id)
+     VALUES (?, '', '', '', ?, ?)`,
   );
+  const insertVersion = db.prepare(
+    `INSERT INTO agent_versions (coach_id, version, persona, playbook, context, created_at)
+     VALUES (@coachId, (SELECT COALESCE(MAX(version), 0) + 1 FROM agent_versions WHERE coach_id = @coachId),
+             @persona, @playbook, @context, @stamp)`,
+  );
+
+  function getAgent(coachId: string): AgentRow {
+    return db.prepare(`SELECT * FROM agents WHERE coach_id = ?`).get(coachId) as AgentRow;
+  }
+
+  function getAgentVersion(coachId: string, id: number): AgentVersion | undefined {
+    return db.prepare(`SELECT * FROM agent_versions WHERE coach_id = ? AND id = ?`).get(coachId, id) as AgentVersion | undefined;
+  }
+
+  const saveAgentTx = db.transaction((coachId: string, fields: { persona: string; playbook: string; context: string }) => {
+    const current = getAgent(coachId);
+    if (!current || (current.persona === fields.persona && current.playbook === fields.playbook && current.context === fields.context)) return;
+    const stamp = now();
+    const versionId = Number(insertVersion.run({ coachId, ...fields, stamp }).lastInsertRowid);
+    db.prepare(
+      `UPDATE agents SET persona = ?, playbook = ?, context = ?, updated_at = ?, version_id = ? WHERE coach_id = ?`,
+    ).run(fields.persona, fields.playbook, fields.context, stamp, versionId, coachId);
+  });
+
+  function saveAgent(coachId: string, fields: { persona: string; playbook: string; context: string }) {
+    saveAgentTx.immediate(coachId, fields);
+  }
 
   function coachById(id: string): Coach | undefined {
     return db.prepare(`SELECT * FROM coaches WHERE id = ?`).get(id) as Coach | undefined;
@@ -206,11 +290,11 @@ export function openStore(path: string) {
     const seated = seats(match.id);
     const mine = seated.find((seat) => seat.coach_id === coachId);
     const opponent = seated.find((seat) => seat.coach_id !== coachId);
-    const opponentName = opponent ? coachById(opponent.coach_id)?.display_name ?? "opponent" : "opponent";
+    const opponentName = opponent ? displayNameFor(opponent.coach_id) ?? "opponent" : "opponent";
     let word: "win" | "loss" | "draw" = "loss";
     if (match.result === "draw") word = "draw";
     else if (mine && match.winner_seat === mine.seat) word = "win";
-    let line = `${match.game_id}, ${opponentName}, ${word}`;
+    let line = `${match.mode === "practice" ? "Practice: " : ""}${match.game_id}, ${opponentName}, ${word}`;
     if (word === "loss" && mine && match.forfeit_seat === mine.seat && match.forfeit_cause) {
       line += ` ${match.forfeit_cause}`;
     }
@@ -218,14 +302,42 @@ export function openStore(path: string) {
   }
 
   function snapshotFor(coachId: string): Snapshot {
-    const agent = db.prepare(`SELECT * FROM agents WHERE coach_id = ?`).get(coachId) as AgentRow;
+    const agent = getAgent(coachId);
     return {
+      ...(agent ? { versionId: agent.version_id } : {}),
       persona: agent?.persona ?? "",
       playbook: agent?.playbook ?? "",
       context: agent?.context ?? "",
       results: resultLines(coachId, 10),
     };
   }
+
+  function displayNameFor(coachId: string): string | undefined {
+    return coachId === PRACTICE_COACH_ID ? PRACTICE_NAME : coachById(coachId)?.display_name;
+  }
+
+  const practiceTx = db.transaction((coachId: string, gameId: GameId): MatchRow => {
+    const coach = coachById(coachId);
+    if (!coach || coachId === PRACTICE_COACH_ID || !getAgent(coachId)) throw new Error("Coach not found.");
+    const id = randomUUID();
+    const stamp = now();
+    db.prepare(
+      `INSERT INTO matches (id, game_id, mode, status, first_seat, created_at, started_at)
+       VALUES (?, ?, 'practice', 'active', ?, ?, ?)`,
+    ).run(id, gameId, randomInt(2), stamp, stamp);
+    const bot: Snapshot = {
+      persona: "Deterministic baseline practice opponent.",
+      playbook: "Choose legal actions using the game's fixed baseline strategy.",
+      context: "Practice only; no model or coach configuration.",
+      results: [],
+    };
+    const insertSeat = db.prepare(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json) VALUES (?, ?, ?, ?)`);
+    insertSeat.run(id, 0, coachId, JSON.stringify(snapshotFor(coachId)));
+    insertSeat.run(id, 1, PRACTICE_COACH_ID, JSON.stringify(bot));
+    appendEvent(id, "seated", { seat: 0, displayName: coach.display_name });
+    appendEvent(id, "seated", { seat: 1, displayName: PRACTICE_NAME });
+    return getMatch(id)!;
+  });
 
   const joinTx = db.transaction((matchId: string, coachId: string): { ok: true } | { ok: false; error: string } => {
     const match = getMatch(matchId);
@@ -268,8 +380,11 @@ export function openStore(path: string) {
         display_name: input.displayName.trim(),
         created_at: now(),
       };
-      insertCoach.run(coach);
-      insertAgent.run(coach.id, coach.created_at);
+      db.transaction(() => {
+        insertCoach.run(coach);
+        const versionId = Number(insertVersion.run({ coachId: coach.id, persona: "", playbook: "", context: "", stamp: coach.created_at }).lastInsertRowid);
+        insertAgent.run(coach.id, coach.created_at, versionId);
+      }).immediate();
       return coach;
     },
     coachByEmail(email: string): Coach | undefined {
@@ -290,14 +405,41 @@ export function openStore(path: string) {
     deleteSession(sessionId: string) {
       db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionId);
     },
-    getAgent(coachId: string): AgentRow {
-      return db.prepare(`SELECT * FROM agents WHERE coach_id = ?`).get(coachId) as AgentRow;
+    getAgent,
+    saveAgent,
+    getAgentVersion,
+    countAgentVersions(coachId: string): number {
+      return (db.prepare(`SELECT COUNT(*) AS total FROM agent_versions WHERE coach_id = ?`).get(coachId) as { total: number }).total;
     },
-    saveAgent(coachId: string, fields: { persona: string; playbook: string; context: string }) {
-      db.prepare(
-        `UPDATE agents SET persona = ?, playbook = ?, context = ?, updated_at = ? WHERE coach_id = ?`,
-      ).run(fields.persona, fields.playbook, fields.context, now(), coachId);
+    listAgentVersions(coachId: string, limit = 20, offset = 0): AgentVersionResults[] {
+      return db.prepare(`
+        WITH page AS (
+          SELECT * FROM agent_versions WHERE coach_id = ? ORDER BY version DESC LIMIT ? OFFSET ?
+        )
+        SELECT v.*,
+          COUNT(CASE WHEN m.mode = 'ranked' THEN 1 END) AS rankedPlayed,
+          COUNT(CASE WHEN m.mode = 'ranked' AND m.winner_seat = s.seat THEN 1 END) AS rankedWins,
+          COUNT(CASE WHEN m.mode = 'ranked' AND m.winner_seat <> s.seat THEN 1 END) AS rankedLosses,
+          COUNT(CASE WHEN m.mode = 'ranked' AND m.result = 'draw' THEN 1 END) AS rankedDraws,
+          COUNT(CASE WHEN m.mode = 'practice' THEN 1 END) AS practicePlayed,
+          COUNT(CASE WHEN m.mode = 'practice' AND m.winner_seat = s.seat THEN 1 END) AS practiceWins,
+          COUNT(CASE WHEN m.mode = 'practice' AND m.winner_seat <> s.seat THEN 1 END) AS practiceLosses,
+          COUNT(CASE WHEN m.mode = 'practice' AND m.result = 'draw' THEN 1 END) AS practiceDraws
+        FROM page v
+        LEFT JOIN seats s ON s.coach_id = v.coach_id AND json_extract(s.snapshot_json, '$.versionId') = v.id
+        LEFT JOIN matches m ON m.id = s.match_id AND m.status = 'finished'
+        GROUP BY v.id ORDER BY v.version DESC
+      `).all(coachId, limit, offset) as AgentVersionResults[];
     },
+    restoreAgentVersion(coachId: string, id: number): boolean {
+      return db.transaction(() => {
+        const version = getAgentVersion(coachId, id);
+        if (!version || !getAgent(coachId)) return false;
+        saveAgent(coachId, { persona: version.persona, playbook: version.playbook, context: version.context });
+        return true;
+      }).immediate();
+    },
+    createPracticeMatch: practiceTx.immediate,
     createMatch(coachId: string, gameId: GameId): MatchRow {
       const id = randomUUID();
       const stamp = now();
@@ -359,7 +501,7 @@ export function openStore(path: string) {
       const from = `FROM matches m
                     JOIN seats s ON s.match_id = m.id
                     JOIN coaches c ON c.id = s.coach_id
-                    WHERE m.status = 'finished'${input.gameId === undefined ? "" : " AND m.game_id = @gameId"}`;
+                    WHERE m.status = 'finished' AND m.mode = 'ranked'${input.gameId === undefined ? "" : " AND m.game_id = @gameId"}`;
       const filter = input.gameId === undefined ? {} : { gameId: input.gameId };
       const read = db.transaction(() => {
         const rows = db.prepare(
@@ -388,19 +530,19 @@ export function openStore(path: string) {
     },
     coachMatches(coachId: string): CoachMatch[] {
       return db.prepare(
-        `SELECT m.id, m.game_id AS gameId, m.status, m.result,
+        `SELECT m.id, m.game_id AS gameId, m.mode, m.status, m.result,
                 m.winner_seat AS winnerSeat, m.forfeit_seat AS forfeitSeat,
                 m.forfeit_cause AS forfeitCause, mine.seat AS mySeat,
-                opponent.display_name AS opponentName,
+                CASE WHEN other.coach_id = @practiceCoachId THEN @practiceName ELSE opponent.display_name END AS opponentName,
                 m.created_at AS createdAt, m.started_at AS startedAt, m.ended_at AS endedAt
          FROM matches m
-         JOIN seats mine ON mine.match_id = m.id AND mine.coach_id = ?
+         JOIN seats mine ON mine.match_id = m.id AND mine.coach_id = @coachId
          LEFT JOIN seats other ON other.match_id = m.id AND other.seat <> mine.seat
          LEFT JOIN coaches opponent ON opponent.id = other.coach_id
          WHERE m.status IN ('active', 'waiting', 'finished')
          ORDER BY CASE m.status WHEN 'active' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END,
                   COALESCE(m.ended_at, m.started_at, m.created_at) DESC, m.id DESC`,
-      ).all(coachId) as CoachMatch[];
+      ).all({ coachId, practiceCoachId: PRACTICE_COACH_ID, practiceName: PRACTICE_NAME }) as CoachMatch[];
     },
     record(coachId: string): Array<{ match: MatchRow; line: string; opponent: string }> {
       const rows = db
@@ -417,7 +559,7 @@ export function openStore(path: string) {
         return {
           match,
           line: resultLine(match, coachId),
-          opponent: opponentSeat ? coachById(opponentSeat.coach_id)?.display_name ?? "" : "",
+          opponent: opponentSeat ? displayNameFor(opponentSeat.coach_id) ?? "" : "",
         };
       });
     },

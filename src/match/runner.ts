@@ -4,6 +4,7 @@ import type { GameId, GameModule, Outcome, Seat } from "../rules/types.js";
 import { parseAction } from "../model/parse.js";
 import type { ChatMessage, Completion } from "../model/client.js";
 import type { EventRow, Store } from "../store/db.js";
+import { choosePracticeAction } from "./practice.js";
 
 export type Completer = (messages: ChatMessage[]) => Promise<Completion>;
 
@@ -87,7 +88,9 @@ export async function playTurn(input: {
   let invalid = 0;
   let provider = 0;
   while (true) {
-    const result = await input.complete(messages);
+    const result: Completion = match.mode === "practice" && seat === 1
+      ? { content: JSON.stringify(choosePracticeAction(input.game.id, observation, legal)) }
+      : await input.complete(messages);
     if ("error" in result && result.category !== "invalid_reply") {
       provider += 1;
       if (provider >= 2) {

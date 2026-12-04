@@ -9,7 +9,7 @@ const labels: Record<GameId, string> = {
 
 function row(input: Partial<CoachMatch> = {}): CoachMatch {
   return {
-    id: "match-id", gameId: "four", status: "active", result: "", winnerSeat: null,
+    id: "match-id", gameId: "four", mode: "ranked", status: "active", result: "", winnerSeat: null,
     forfeitSeat: null, forfeitCause: "", mySeat: 0, opponentName: "Ada",
     createdAt: "2026-10-29T00:00:00.000Z", startedAt: null, endedAt: null, ...input,
   };

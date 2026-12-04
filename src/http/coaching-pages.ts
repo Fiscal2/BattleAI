@@ -1,0 +1,24 @@
+import type { AgentVersion, Store } from "../store/db.js";
+import type { CoachingNote } from "../match/coaching.js";
+import { escapeHtml } from "./page.js";
+
+export function historyBody(versions: ReturnType<Store["listAgentVersions"]>, currentId: number, total: number, pageNumber: number): string {
+  return `<a class="back-link" href="/agent">← Agent</a><div class="page-heading"><h1 class="page-title">Version history</h1><p class="body">Compare saved instructions and their recorded results. Restore a version to try an earlier approach again.</p></div>
+    <p id="history-method" class="body">Results include finished matches only, including forfeits. Ranked and practice results are separate. Opponents, games and sample sizes differ; these counts do not prove that one version is stronger. Older matches without a saved version are not attributed.</p>
+    <p class="ranking-scroll-hint">Scroll the table horizontally to see each result.</p>
+    <section class="panel rankings-panel" aria-label="Saved agent versions"><div class="rankings-scroll" tabindex="0" role="region" aria-label="Version results" aria-describedby="history-method"><table class="rankings-table"><caption class="sr-only">Agent revisions and match results</caption><thead><tr><th scope="col">Version</th><th scope="col">Saved (UTC)</th><th scope="col">Ranked played</th><th scope="col">Ranked W–L–D</th><th scope="col">Practice played</th><th scope="col">Practice W–L–D</th></tr></thead><tbody>${versions.map(v => `<tr><th scope="row" class="ranking-coach"><a class="version-link" href="/agent/versions/${v.id}">Version ${v.version}</a>${v.id === currentId ? '<span class="ranking-you">Current</span>' : ""}</th><td><time datetime="${escapeHtml(v.created_at)}">${escapeHtml(v.created_at.replace("T", " ").slice(0, 19))}</time></td><td>${v.rankedPlayed}</td><td>${v.rankedWins}–${v.rankedLosses}–${v.rankedDraws}</td><td>${v.practicePlayed}</td><td>${v.practiceWins}–${v.practiceLosses}–${v.practiceDraws}</td></tr>`).join("")}</tbody></table></div>
+    <div class="ranking-pagination"><span class="body">Page ${pageNumber} of ${Math.max(1, Math.ceil(total / 20))} · ${total} versions</span><nav aria-label="Version history pages">${pageNumber > 1 ? `<a class="pill pill-ghost" href="/agent/history?page=${pageNumber - 1}">Previous</a>` : ""}${pageNumber * 20 < total ? `<a class="pill pill-ghost" href="/agent/history?page=${pageNumber + 1}">Next</a>` : ""}</nav></div></section>`;
+}
+
+export function versionBody(version: AgentVersion, current: boolean): string {
+  return `<a class="back-link" href="/agent/history">← Version history</a><div class="page-heading"><h1 class="page-title">Version ${version.version}</h1><p class="body">Saved ${escapeHtml(version.created_at.replace("T", " ").slice(0, 19))} UTC${current ? " · Current version" : ""}</p></div>
+    <section class="panel" aria-label="Saved instructions"><dl class="snapshot-fields">${(["persona", "playbook", "context"] as const).map(key => `<dt>${key[0].toUpperCase() + key.slice(1)}</dt><dd>${escapeHtml(version[key]) || "Not set"}</dd>`).join("")}</dl>
+      <div class="post-match-actions">${current ? '<a class="pill pill-primary" href="/agent">Edit current version</a>' : `<form method="post" action="/agent/versions/${version.id}/restore"><button class="pill pill-primary" type="submit">Restore this version</button></form>`}<p class="body">Restoring saves these instructions as a new version when they differ from your current agent. Existing matches and revisions stay unchanged.</p></div></section>`;
+}
+
+export function coachingBody(matchId: string, gameName: string, notes: CoachingNote[], practice: boolean): string {
+  const path = `/matches/${encodeURIComponent(matchId)}`;
+  return `<a class="back-link" href="${path}">← Match replay</a><div class="page-heading"><h1 class="page-title">Coaching notes</h1><p class="body">${escapeHtml(gameName)}${practice ? " · Practice match" : ""} · Your agent’s recorded moves</p></div>
+    <p class="body">These checks use the match record, not the agent’s private reasoning. They highlight specific observations and possible playbook changes, not a complete assessment of strategy. No instructions are changed automatically.</p>
+    <ol class="coaching-notes">${notes.map(note => `<li><div class="section-heading"><h2 class="section-title">${escapeHtml(note.title)}</h2>${note.seq === null ? "" : `<a class="pill pill-ghost" href="${path}?seq=${note.seq}#replay-controls">View event #${note.seq}</a>`}</div><p class="body">${escapeHtml(note.evidence)}</p><div class="suggested-instruction"><h3 class="label-caps">Suggested playbook change</h3><p>${escapeHtml(note.suggestion)}</p></div></li>`).join("")}</ol><div class="coaching-toolbar"><a class="pill pill-primary" href="/agent">Edit agent</a><a class="pill pill-ghost" href="/agent/history">Compare versions</a></div>`;
+}

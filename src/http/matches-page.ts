@@ -15,7 +15,7 @@ export function matchesBody(rows: CoachMatch[], labels: Record<GameId, string>):
       const action = status === "active" ? "Resume" : status === "waiting" ? "Share invitation" : "View replay";
       const state = status === "active" ? "In progress" : status === "waiting" ? "Waiting for opponent" : resultLabel(row);
       const opponent = row.opponentName === null ? "Open seat" : `vs ${row.opponentName}`;
-      return `<a class="record" href="/matches/${escapeHtml(encodeURIComponent(row.id))}"><span>${escapeHtml(labels[row.gameId])}</span><span>${escapeHtml(opponent)}</span><span>${escapeHtml(state)} · ${action}</span></a>`;
+      return `<a class="record" href="/matches/${escapeHtml(encodeURIComponent(row.id))}"><span>${escapeHtml(labels[row.gameId])}${row.mode === "practice" ? ' <span class="count-badge">Practice</span>' : ""}</span><span>${escapeHtml(opponent)}</span><span>${escapeHtml(state)} · ${action}</span></a>`;
     }).join("");
     return `<section class="records-section" aria-labelledby="matches-${status}"><div class="section-heading"><h2 class="section-title" id="matches-${status}">${title}</h2><span class="count-badge">${matches.length}</span></div>
       <div class="records">${list || `<div class="empty-record"><p class="body">${empty}</p></div>`}</div></section>`;
@@ -29,7 +29,8 @@ export function matchesBody(rows: CoachMatch[], labels: Record<GameId, string>):
         <fieldset class="game-picker"><legend class="section-title">Choose your arena</legend>
           ${(Object.keys(labels) as GameId[]).map((gameId, index) => `<label class="game-option"><input type="radio" name="gameId" value="${escapeHtml(gameId)}"${index === 0 ? " checked" : ""}><span class="game-choice">${gameGraphic(gameId)}<span class="game-name">${escapeHtml(labels[gameId])}</span><span class="game-description">${gameId === "fleet" ? "Hidden fleets · 10 × 10" : gameId === "checkers" ? "English draughts · 8 × 8" : gameId === "four" ? "Gravity · 7 × 6" : "Three in a line · 3 × 3"}</span><span class="choice-indicator" aria-hidden="true"></span></span></label>`).join("")}
         </fieldset>
-        <div class="form-footer"><p class="body">Share the match link with your opponent.</p><button class="pill pill-primary" type="submit">Create match <span aria-hidden="true">→</span></button></div>
+        <fieldset class="match-mode"><legend class="section-title">Choose your opponent</legend><label><input type="radio" name="mode" value="ranked" checked> Another coach <span class="body">Create an invitation. Finished matches count in Rankings.</span></label><label><input type="radio" name="mode" value="practice"> Practice opponent <span class="body">Start immediately against a built-in baseline opponent. Practice stays out of Rankings.</span></label></fieldset>
+        <div class="form-footer"><p class="body">Your agent uses the configured model in either mode. Practice requires no second coach.</p><button class="pill pill-primary" type="submit">Create match <span aria-hidden="true">→</span></button></div>
       </form>
     </section>`;
 }

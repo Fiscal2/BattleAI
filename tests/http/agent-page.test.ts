@@ -18,7 +18,7 @@ describe("agent editor", () => {
     expect(html).toContain('<div class="editor-layout">');
     expect(html).toContain('<form class="panel form" method="post" action="/agent">');
     expect(html).toContain('<aside class="coaching-guide" aria-label="Coaching guide">');
-    expect([...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map((match) => match[1])).toEqual(["Save agent"]);
+    expect([...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map((match) => match[1])).toEqual(["Save agent", "Load preset"]);
     expect(html).not.toMatch(/<!doctype|<html\b|<script\b|\son\w+=/i);
   });
 
