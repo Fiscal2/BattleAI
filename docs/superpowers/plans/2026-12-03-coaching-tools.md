@@ -20,4 +20,18 @@ Source: December 3 request to implement practice opponents, game-specific preset
 
 ## Execution and delivery
 
-In progress. Store, practice runner and analysis modules have disjoint implementation owners; primary implementation owns HTTP/pages/styles and integration. Required gates: full unit/integration suite, build/type checks, Chromium journeys and axe in both themes, independent all-file review and focused Clef. Commit/push a completed PR only after checks; verify actual head and CI. Dependency PRs remain unmerged; retarget to main after dependencies land, with fresh diff/CI checks.
+Implemented all four features. Store, practice runner, coaching analysis and integration tests had disjoint implementation owners; primary implementation owns HTTP/pages/styles and integration. A separate reviewer examined all 23 changed files at implementation commit `90bd2c6` and found no actionable issues. The review packet and assessment are local at `/private/tmp/battleai-coaching-review-v1/`; they include per-file evidence and actual checks. Final documentation is reviewed separately in the refreshed packet.
+
+Validation on Node 24.11.1:
+
+- `npm test`: 339 passed, including independent reviewer rerun.
+- `npm run build`: server/client type checks and both browser bundles passed.
+- `npm run test:e2e`: 49 passed. Covers all four full practice matches and rematches, keyboard preset/save/restore, immutable snapshots, pagination, notes-to-replay jumps, malformed replay sequences, and existing adjacent journeys.
+- New pages passed axe and viewport checks in light/dark themes at 1440px and 390px. These are local automated checks, not a new public PageSpeed score or comprehensive accessibility certification.
+- Six screenshots inspected in `output/coaching-tools/`: presets, practice setup, notes and history, including phone layouts. Artifacts are local and excluded from the PR. No visual defects found. The design detector flagged only incumbent Geist typography, retained to meet the Castling requirement.
+- `git diff --check`: passed. Initial integration failures were stale button/mode expectations and an overstrict citation assertion; corrected tests retain explicit contract checks.
+- Clef review was attempted but authentication requires renewal of the existing Cloudflare login. No advisory inference completed. The review checker reports complete independent coverage/no open findings but cannot mark readiness while this check is unavailable.
+
+The local UI runs on port 3001 with the existing signed-in development account and database. A SQLite backup was taken before startup/migration. The environment has no configured model, so live practice correctly requires configuration. Browser validation used disposable fixtures and no paid calls. The fixture server was stopped after captures.
+
+The dependency PRs remain unmerged: this feature targets `codex/light-mode` (#7), which targets the accessibility branch (#6). After dependencies land, retarget to main and recheck the diff, ancestry, conflicts and CI. No merge is authorized here. No external deployment or live provider validation was performed.
