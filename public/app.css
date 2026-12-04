@@ -507,7 +507,23 @@ form { margin: 0; }
 .preset-guide .form { gap: 16px; }
 .preset-guide .body { margin-bottom: 16px; }
 .preset-guide .form .body { margin: 0; font-size: 12px; }
-.preset-guide select { background: var(--bg); }
+.preset-picker { border: 0; padding: 0; margin: 0; min-width: 0; }
+.preset-picker legend { padding: 0; margin-bottom: 12px; }
+.preset-options { border: 1px solid var(--surface-border); border-radius: 16px; background: var(--bg); }
+.preset-option { display: flex; align-items: center; gap: 14px; padding: 14px 16px; cursor: pointer; }
+.preset-option + .preset-option { border-top: 1px solid var(--hairline); }
+.preset-option:first-child { border-radius: 15px 15px 0 0; }
+.preset-option:last-child { border-radius: 0 0 15px 15px; }
+.preset-option:hover { background: var(--panel); }
+.preset-option:has(input:checked) { background: var(--card); }
+.preset-option:has(input:focus-visible) { outline: 2px solid var(--sky); outline-offset: 4px; position: relative; z-index: 1; }
+.preset-option input { appearance: none; flex: 0 0 16px; width: 16px; height: 16px; padding: 0; margin: 0; border: 1px solid var(--muted); border-radius: 50%; background: var(--bg); }
+.preset-option input:checked { border: 5px solid var(--strong); }
+.preset-option input:focus-visible { outline: none; }
+.preset-name, .preset-strategy { display: block; overflow-wrap: anywhere; }
+.preset-name { color: var(--strong); font-size: 14px; font-weight: 500; line-height: 1.5; }
+.preset-strategy { color: var(--muted); font-size: 12px; line-height: 1.5; }
+@media (forced-colors: active) { .preset-option input { appearance: auto; } }
 .match-mode { border: 0; padding: 24px 0 0; margin: 24px 0 0; min-width: 0; border-top: 1px solid var(--hairline); display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .match-mode legend { padding: 0; margin-bottom: 16px; font-size: 16px; }
 .match-mode label { display: grid; grid-template-columns: 20px 1fr; gap: 8px 10px; align-content: start; font-size: 14px; cursor: pointer; }

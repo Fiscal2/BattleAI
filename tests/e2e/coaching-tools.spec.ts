@@ -37,12 +37,18 @@ async function completedPractice(page: Page, gameId: string) {
 
 test("keyboard loads an unsaved preset, customizes and saves it, then restores immutable history", async ({ page }) => {
   await page.goto("/agent");
-  const preset = page.getByRole("combobox", { name: "Agent preset" });
-  await tabTo(page, preset);
-  await expect(preset).toBeFocused();
-  await expect(preset).toHaveValue("tictactoe");
+  const presets = page.getByRole("group", { name: "Agent preset", exact: true });
+  const ticPreset = presets.locator('input[type="radio"][name="preset"][value="tictactoe"]');
+  const fourPreset = presets.locator('input[type="radio"][name="preset"][value="four"]');
+  await expect(ticPreset).toBeChecked();
+  await tabTo(page, ticPreset);
+  await expect(ticPreset).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(fourPreset).toBeChecked();
+  await expect(fourPreset).toBeFocused();
   await keyboardActivate(page, page.getByRole("button", { name: "Load preset", exact: true }));
-  await expect(page).toHaveURL(/\/agent\?preset=tictactoe$/);
+  await expect(page).toHaveURL(/\/agent\?preset=four$/);
+  await expect(fourPreset).toBeChecked();
   await expect(page.getByRole("status")).toContainText("loaded into a draft");
   const playbook = await page.getByRole("textbox", { name: "Playbook", exact: true }).inputValue();
   expect(playbook).not.toBe("Check legal moves");
@@ -50,7 +56,9 @@ test("keyboard loads an unsaved preset, customizes and saves it, then restores i
   await expect(page.locator("tbody tr")).toHaveCount(2); // initial empty revision + fixture save
   await page.goto("/agent");
   await expect(page.getByRole("textbox", { name: "Playbook", exact: true })).toHaveValue("Check legal moves");
-  await tabTo(page, preset);
+  await tabTo(page, ticPreset);
+  await page.keyboard.press("ArrowDown");
+  await expect(fourPreset).toBeChecked();
   await keyboardActivate(page, page.getByRole("button", { name: "Load preset", exact: true }));
   const persona = page.getByRole("textbox", { name: "Persona", exact: true });
   await tabTo(page, persona);
@@ -83,11 +91,64 @@ test("keyboard loads an unsaved preset, customizes and saves it, then restores i
   await expect(page.locator(".snapshot").first()).toContainText("Keyboard coach <precise> & patient");
 });
 
+test.describe("presets without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("loads a selected radio into an unsaved draft, then explicitly saves edited fields", async ({ page }) => {
+    await page.goto("/agent");
+    const presets = page.getByRole("group", { name: "Agent preset", exact: true });
+    await expect(presets.getByRole("radio")).toHaveCount(4);
+    const fleet = presets.locator('input[type="radio"][name="preset"][value="fleet"]');
+    await expect(fleet).toHaveAccessibleName("Fleet · Hunt and follow");
+    await fleet.check();
+    await expect(fleet).toBeChecked();
+    await page.getByRole("button", { name: "Load preset", exact: true }).click();
+    await expect(page).toHaveURL(/\/agent\?preset=fleet$/);
+    await expect(fleet).toBeChecked();
+    await expect(page.getByRole("status")).toContainText("loaded into a draft");
+    const persona = page.getByRole("textbox", { name: "Persona", exact: true });
+    const playbook = page.getByRole("textbox", { name: "Playbook", exact: true });
+    const context = page.getByRole("textbox", { name: "Context", exact: true });
+    await expect(persona).toHaveValue(/revealed information about enemy ships/);
+    await expect(playbook).toHaveValue(/Fleet: place ships of lengths 5, 4, 3, 3 and 2/);
+    await expect(context).toHaveValue(/visible shot history/);
+    const draft = { persona: await persona.inputValue(), playbook: await playbook.inputValue(), context: await context.inputValue() };
+    await page.reload();
+    await expect(fleet).toBeChecked();
+    await expect(persona).toHaveValue(draft.persona);
+    await expect(playbook).toHaveValue(draft.playbook);
+    await expect(context).toHaveValue(draft.context);
+
+    await page.getByRole("link", { name: "Version history", exact: true }).click();
+    await expect(page.locator("tbody tr")).toHaveCount(2);
+    await page.goto("/agent");
+    await expect(playbook).toHaveValue("Check legal moves");
+    await fleet.check();
+    await page.getByRole("button", { name: "Load preset", exact: true }).click();
+    await expect(fleet).toBeChecked();
+    const edited = `${draft.playbook}\nMy next match: review each revealed hit.`;
+    await playbook.fill(edited);
+    await page.getByRole("button", { name: "Save agent", exact: true }).click();
+    await expect(page).toHaveURL(/\/agent\?saved=1$/);
+    await expect(page.getByRole("status")).toHaveText("Agent saved.");
+    await page.reload();
+    await expect(persona).toHaveValue(draft.persona);
+    await expect(playbook).toHaveValue(edited);
+    await expect(context).toHaveValue(draft.context);
+    await page.getByRole("link", { name: "Version history", exact: true }).click();
+    await expect(page.locator("tbody tr")).toHaveCount(3);
+  });
+});
+
 for (const game of games) {
   test(`${game} preset and practice form complete a local match, notes and practice rematch`, async ({ page }) => {
     await page.goto("/agent");
-    await page.getByRole("combobox", { name: "Agent preset" }).selectOption(game);
+    const presets = page.getByRole("group", { name: "Agent preset", exact: true });
+    const preset = presets.locator(`input[type="radio"][name="preset"][value="${game}"]`);
+    await preset.check();
+    await expect(preset).toBeChecked();
     await page.getByRole("button", { name: "Load preset", exact: true }).click();
+    await expect(preset).toBeChecked();
     await expect(page.getByRole("status")).toContainText("loaded into a draft");
     const playbook = page.getByRole("textbox", { name: "Playbook", exact: true });
     const value = await playbook.inputValue();

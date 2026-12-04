@@ -26,12 +26,18 @@ Validation on Node 24.11.1:
 
 - `npm test`: 339 passed, including independent reviewer rerun.
 - `npm run build`: server/client type checks and both browser bundles passed.
-- `npm run test:e2e`: 49 passed. Covers all four full practice matches and rematches, keyboard preset/save/restore, immutable snapshots, pagination, notes-to-replay jumps, malformed replay sequences, and existing adjacent journeys.
+- `npm run test:e2e`: 50 passed after the picker follow-up. Covers all four full practice matches and rematches, keyboard preset/save/restore, no-JavaScript preset loading/saving, immutable snapshots, pagination, notes-to-replay jumps, malformed replay sequences, and existing adjacent journeys.
 - New pages passed axe and viewport checks in light/dark themes at 1440px and 390px. These are local automated checks, not a new public PageSpeed score or comprehensive accessibility certification.
-- Six screenshots inspected in `output/coaching-tools/`: presets, practice setup, notes and history, including phone layouts. Artifacts are local and excluded from the PR. No visual defects found. The design detector flagged only incumbent Geist typography, retained to meet the Castling requirement.
+- Eight refreshed screenshots captured in `output/coaching-tools/`: presets, practice setup, notes and history, including phone layouts and the replacement picker. The new light/dark picker and full editor captures were inspected after the follow-up; other screens were unchanged. Artifacts are local and excluded from the PR. The design detector flagged only incumbent Geist typography, retained to meet the Castling requirement.
 - `git diff --check`: passed. Initial integration failures were stale button/mode expectations and an overstrict citation assertion; corrected tests retain explicit contract checks.
 - Clef review was attempted but authentication requires renewal of the existing Cloudflare login. No advisory inference completed. The review checker reports complete independent coverage/no open findings but cannot mark readiness while this check is unavailable.
 
 The local UI runs on port 3001 with the existing signed-in development account and database. A SQLite backup was taken before startup/migration. The environment has no configured model, so live practice correctly requires configuration. Browser validation used disposable fixtures and no paid calls. The fixture server was stopped after captures.
 
 The dependency PRs remain unmerged: this feature targets `codex/light-mode` (#7), which targets the accessibility branch (#6). After dependencies land, retarget to main and recheck the diff, ancestry, conflicts and CI. No merge is authorized here. No external deployment or live provider validation was performed.
+
+## Preset picker follow-up
+
+The user reported that the browser-native dropdown popup did not fit the design. Replaced it with four compact, themed native radio choices: game and strategy on separate lines, clear checked/focus states, and no popup or new JavaScript. Arrow keys select options; loading still creates an unsaved draft and Save remains explicit. Forced-colors mode restores the browser's native radio appearance. Independent review checked accessible names, keyboard selection/focus and forced colors without actionable findings.
+
+The first new no-JavaScript test timed out because its nested locator searched for the parent group inside a label. Replaced that locator with the visible native radio's `check()` action; the full 50-test suite then passed. Unit/integration tests remained 339 passed and build/type checks passed. PR #8 is open; the original `d16015b` head passed GitHub CI before this follow-up. The final revised head must pass CI before handoff. Clef authentication remains unavailable.

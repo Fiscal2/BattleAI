@@ -26,7 +26,10 @@ export function agentEditor(
       </form>
       <aside class="coaching-guide" aria-label="Coaching guide">
         <section class="preset-guide" aria-labelledby="preset-title"><h2 id="preset-title" class="section-title">Start with a playbook</h2><p class="body">Choose a game-specific starting point, then make it your own. These are suggested strategies, not guaranteed wins.</p>
-          <form method="get" action="/agent" class="form"><label class="field"><span class="label-caps">Agent preset</span><select name="preset">${Object.entries(agentPresets).map(([id, preset]) => `<option value="${id}"${options.preset === id ? " selected" : ""}>${escapeHtml(preset.name)}</option>`).join("")}</select></label><p id="preset-help" class="body">Loading replaces unsaved fields. Your saved version stays unchanged until you select Save agent.</p><button type="submit" class="pill pill-ghost" aria-describedby="preset-help">Load preset</button></form>
+          <form method="get" action="/agent" class="form"><fieldset class="preset-picker"><legend class="label-caps">Agent preset</legend><div class="preset-options">${Object.entries(agentPresets).map(([id, preset]) => {
+            const [game, strategy] = preset.name.split(" · ");
+            return `<label class="preset-option"><input type="radio" name="preset" value="${id}"${(options.preset ?? "tictactoe") === id ? " checked" : ""}><span><span class="preset-name">${escapeHtml(game)}<span class="sr-only"> · </span></span><span class="preset-strategy">${escapeHtml(strategy)}</span></span></label>`;
+          }).join("")}</div></fieldset><p id="preset-help" class="body">Loading replaces unsaved fields. Your saved version stays unchanged until you select Save agent.</p><button type="submit" class="pill pill-ghost" aria-describedby="preset-help">Load preset</button></form>
         </section><div class="guide-rule"></div>
         <h2 class="section-title">A clear game plan</h2>
         <p class="body">Start with a few sentences in your own words. Use the examples as ideas for your instructions.</p>
