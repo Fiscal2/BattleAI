@@ -4,8 +4,8 @@ import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { GameId, Seat } from "../rules/types.js";
 
-export const PRACTICE_COACH_ID = "practice-opponent";
-export const PRACTICE_NAME = "Practice opponent";
+import { PRACTICE_COACH_ID, PRACTICE_NAME } from "./contract.js";
+export { PRACTICE_COACH_ID, PRACTICE_NAME } from "./contract.js";
 
 export type Coach = {
   id: string;

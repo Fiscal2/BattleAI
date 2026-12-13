@@ -6,3 +6,8 @@ public/theme.js
 .env
 test-results
 playwright-report
+.wrangler
+.dev.vars
+.dev.vars.*
+worker-build
+test-results-cloudflare/

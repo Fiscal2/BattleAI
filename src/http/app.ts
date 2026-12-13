@@ -2,14 +2,14 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import argon2 from "argon2";
-import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { ensureLoop, viewFor, type Completer } from "../match/runner.js";
+import { demoCompleter } from "../match/demo.js";
 import { modelEnv, type ModelEnv } from "../model/client.js";
 import { gameById, isGameId } from "../rules/index.js";
 import type { GameId, Seat } from "../rules/types.js";
-import type { Coach, EventRow, Store } from "../store/db.js";
-import { PRACTICE_COACH_ID, PRACTICE_NAME } from "../store/db.js";
+import type { Coach, EventRow } from "../store/db.js";
+import { PRACTICE_COACH_ID, PRACTICE_NAME, type ApplicationStore } from "../store/contract.js";
 import { escapeHtml, field, page, replayControls } from "./page.js";
 import { gameGraphic } from "./graphics.js";
 import { resumeCursor } from "./cursor.js";
@@ -60,24 +60,46 @@ export function createHub(): Hub {
   };
 }
 
-export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complete: Completer; hub?: Hub }) {
-  const app = Fastify({ logger: { level: "error" } });
+export function createApp(input: {
+  store: ApplicationStore;
+  env: Record<string, string | undefined>;
+  complete: Completer;
+  hub?: Hub;
+  passwords?: { hash(password: string): Promise<string>; verify(hash: string, password: string): Promise<boolean> };
+  demoMode?: boolean;
+  startMatch?: (id: string) => Promise<void>;
+  secureCookies?: boolean;
+  recoverOnStartup?: boolean;
+  router?: FastifyInstance;
+  logging?: boolean;
+}) {
+  const app: FastifyInstance = input.router ?? Fastify({ logger: input.logging === false ? false : { level: "error" }, bodyLimit: 64 * 1024 });
+  // Workers inject passwords; keep the native Node adapter out of their bundle.
+  const passwordModule = "./password-node.js";
+  const passwords = input.passwords ?? {
+    hash: async (password: string): Promise<string> => (await import(passwordModule)).passwords.hash(password),
+    verify: async (hash: string, password: string): Promise<boolean> => (await import(passwordModule)).passwords.verify(hash, password),
+  };
   const hub = input.hub ?? createHub();
   const running = new Map<string, Promise<void>>();
   const stopped = new Set<string>();
   const runnerListeners = new Map<string, Set<(state: RunnerState) => void>>();
-  const configured = () => modelEnv(input.env) !== null;
+  const configured = () => input.demoMode === true || modelEnv(input.env) !== null;
   const runnerState = (id: string): RunnerState => !configured() ? "unconfigured" : stopped.has(id) ? "stopped" : "running";
   const notifyRunner = (id: string, state: RunnerState) => {
     for (const listener of runnerListeners.get(id) ?? []) listener(state);
   };
-  const loop = (matchId: string) => {
-    if (!configured() || running.has(matchId) || input.store.getMatch(matchId)?.status !== "active") return;
+  const loop = async (matchId: string) => {
+    if (!configured() || running.has(matchId) || (await input.store.getMatch(matchId))?.status !== "active") return;
     stopped.delete(matchId);
+    if (input.startMatch) {
+      await input.startMatch(matchId);
+      return;
+    }
     ensureLoop({
       store: input.store,
       gameFor: (id) => gameById(id)!,
-      complete: input.complete,
+      complete: input.demoMode ? demoCompleter : input.complete,
       configured: configured(),
       running,
       matchId,
@@ -90,8 +112,41 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     });
     notifyRunner(matchId, "running");
   };
-  const renderMatch = (id: string, coach: Coach | undefined, error = "") =>
-    matchPage(input.store, id, coach, error, input.store.getMatch(id)?.status === "active" ? runnerState(id) : undefined, configured());
+  const renderMatch = async (id: string, coach: Coach | undefined, error = "") =>
+    matchPage(input.store, id, coach, error, (await input.store.getMatch(id))?.status === "active" ? runnerState(id) : undefined, configured(), input.demoMode);
+
+  app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
+    const capacity = /\bDemo (active|pending) match limit reached\b/.exec(error.message);
+    if (capacity) {
+      return reply.code(429).header("retry-after", "60").send(capacity[1] === "pending"
+        ? "Demo pending match limit reached. Please use an existing invitation and try again later."
+        : "Demo active match limit reached. Please wait for a match to finish and try again.");
+    }
+    const status = error.statusCode && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+    if (status === 500) app.log.error({ route: request.routeOptions.url }, "HTTP request failed.");
+    return reply.code(status).send(status === 413 ? "Request body must be at most 64 KiB." : status === 400 ? "Malformed request." : status === 500 ? "Unable to complete the request. Please try again." : "Request could not be processed.");
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.method !== "POST") return;
+    const origin = request.headers.origin;
+    if (request.headers["sec-fetch-site"] === "cross-site") return reply.code(403).send("Same-origin requests required.");
+    if (origin !== undefined) {
+      let sameOrigin = false;
+      try {
+        const protocol = input.secureCookies ? "https" : request.protocol;
+        sameOrigin = new URL(origin).origin === new URL(`${protocol}://${request.host}`).origin;
+      } catch { /* Malformed origins are rejected. */ }
+      if (!sameOrigin) return reply.code(403).send("Same-origin requests required.");
+    }
+  });
+
+  app.addHook("onSend", async (_request, reply, payload) => {
+    if (input.demoMode && typeof payload === "string" && String(reply.getHeader("content-type")).startsWith("text/html")) {
+      return payload.replace('<main id="main" class="container" tabindex="-1">', '<main id="main" class="container" tabindex="-1"><aside class="panel" aria-label="Demo mode"><p class="body"><strong>Demo mode · Simulated matches and rankings.</strong> Deterministic baseline moves ignore persona, playbook, and context. No AI calls are made.</p></aside>');
+    }
+    return payload;
+  });
 
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => {
@@ -109,22 +164,29 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     },
   );
 
-  function coachOf(request: FastifyRequest): Coach | undefined {
+  function sessionOf(request: FastifyRequest): string | undefined {
     const header = request.headers.cookie;
     if (!header) return undefined;
     for (const part of header.split(";")) {
       const [name, ...rest] = part.trim().split("=");
-      if (name === "session") return input.store.coachForSession(decodeURIComponent(rest.join("=")));
+      if (name === "session") {
+        try { return decodeURIComponent(rest.join("=")); } catch { return undefined; }
+      }
     }
     return undefined;
   }
 
-  function setSession(reply: FastifyReply, id: string) {
-    reply.header("set-cookie", `session=${encodeURIComponent(id)}; HttpOnly; SameSite=Lax; Path=/`);
+  async function coachOf(request: FastifyRequest): Promise<Coach | undefined> {
+    const session = sessionOf(request);
+    return session ? await input.store.coachForSession(session) : undefined;
   }
 
-  function requireCoach(request: FastifyRequest, reply: FastifyReply): Coach | undefined {
-    const coach = coachOf(request);
+  function setSession(reply: FastifyReply, id: string) {
+    reply.header("set-cookie", `session=${encodeURIComponent(id)}; HttpOnly; SameSite=Lax; Path=/${input.secureCookies ? "; Secure" : ""}`);
+  }
+
+  async function requireCoach(request: FastifyRequest, reply: FastifyReply): Promise<Coach | undefined> {
+    const coach = await coachOf(request);
     if (!coach) {
       if (request.method === "GET") reply.redirect("/login");
       else reply.code(401).send("Sign in required.");
@@ -133,7 +195,7 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
   }
 
   app.get("/", async (request, reply) => {
-    reply.redirect(coachOf(request) ? "/matches" : "/login");
+    reply.redirect(await coachOf(request) ? "/matches" : "/login");
   });
 
   app.get("/app.css", async (_request, reply) => {
@@ -160,24 +222,35 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
   });
   app.post("/register", async (request, reply) => {
     const body = request.body as Record<string, string>;
+    if (!body || [body.email, body.displayName, body.password].some(value => value !== undefined && typeof value !== "string")) {
+      return reply.code(400).send("Email, display name, and password must be text.");
+    }
     const next = invitationPath(body.next);
     const email = body.email ?? "";
     const displayName = (body.displayName ?? "").trim();
     const password = body.password ?? "";
+    if (email.length > 254 || displayName.length > 80 || password.length > 1024) {
+      return reply.code(400).send("Use at most 254 characters for email, 80 for display name, and 1024 for password.");
+    }
     if (!email.includes("@") || displayName.length === 0 || password.length < 8) {
       return reply
         .type("text/html")
         .send(authPage("Create a coach", "/register", "Register", "Use an email, a display name, and a password of at least 8 characters.", next));
     }
-    if (input.store.coachByEmail(email)) {
+    if (await input.store.coachByEmail(email)) {
       return reply.type("text/html").send(authPage("Create a coach", "/register", "Register", "That email is already registered.", next));
     }
-    const coach = input.store.createCoach({
-      email,
-      displayName,
-      passwordHash: await argon2.hash(password),
-    });
-    setSession(reply, input.store.createSession(coach.id));
+    const passwordHash = await passwords.hash(password);
+    let coach: Coach;
+    try {
+      coach = await input.store.createCoach({ email, displayName, passwordHash });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE constraint failed: coaches\.email\b/.test(error.message)) {
+        return reply.code(409).type("text/html").send(authPage("Create a coach", "/register", "Register", "That email is already registered.", next));
+      }
+      throw error;
+    }
+    setSession(reply, await input.store.createSession(coach.id));
     return reply.redirect(next ?? "/agent", 303);
   });
 
@@ -186,36 +259,39 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
   });
   app.post("/login", async (request, reply) => {
     const body = request.body as Record<string, string>;
+    if (!body || [body.email, body.password].some(value => value !== undefined && typeof value !== "string")) {
+      return reply.code(400).send("Email and password must be text.");
+    }
+    if ((body.email ?? "").length > 254 || (body.password ?? "").length > 1024) {
+      return reply.code(400).send("Use at most 254 characters for email and 1024 for password.");
+    }
     const next = invitationPath(body.next);
-    const coach = input.store.coachByEmail(body.email ?? "");
+    const coach = await input.store.coachByEmail(body.email ?? "");
     const password = body.password ?? "";
-    if (!coach || !(await argon2.verify(coach.password_hash, password))) {
+    if (!coach || !(await passwords.verify(coach.password_hash, password))) {
       return reply.type("text/html").send(authPage("Log in", "/login", "Log in", "Email or password is wrong.", next));
     }
-    setSession(reply, input.store.createSession(coach.id));
+    setSession(reply, await input.store.createSession(coach.id));
     return reply.redirect(next ?? "/matches", 303);
   });
 
   app.post("/logout", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
-    const header = request.headers.cookie ?? "";
-    for (const part of header.split(";")) {
-      const [name, ...rest] = part.trim().split("=");
-      if (name === "session") input.store.deleteSession(decodeURIComponent(rest.join("=")));
-    }
-    reply.header("set-cookie", "session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    const session = sessionOf(request);
+    if (session) await input.store.deleteSession(session);
+    reply.header("set-cookie", `session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${input.secureCookies ? "; Secure" : ""}`);
     return reply.redirect("/login", 303);
   });
 
   app.get("/agent", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
-    const agent = input.store.getAgent(coach.id);
+    const agent = await input.store.getAgent(coach.id);
     const query = request.query as { saved?: unknown; preset?: unknown };
     if (query.preset !== undefined && (typeof query.preset !== "string" || !isGameId(query.preset))) return reply.code(400).send("Unknown agent preset.");
     const preset = query.preset as GameId | undefined;
-    const version = input.store.getAgentVersion(coach.id, agent.version_id);
+    const version = await input.store.getAgentVersion(coach.id, agent.version_id);
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     reply.type("text/html").send(
       page({
@@ -226,11 +302,14 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     );
   });
   app.post("/agent", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const body = request.body as Record<string, string>;
     if (!body || [body.persona, body.playbook, body.context].some(value => value !== undefined && typeof value !== "string")) return reply.code(400).send("Agent instructions must be text.");
-    input.store.saveAgent(coach.id, {
+    if ([body.persona, body.playbook, body.context].some(value => (value ?? "").length > 16000)) {
+      return reply.code(400).send("Persona, playbook, and context must each be at most 16000 characters.");
+    }
+    await input.store.saveAgent(coach.id, {
       persona: body.persona ?? "",
       playbook: body.playbook ?? "",
       context: body.context ?? "",
@@ -239,33 +318,33 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
   });
 
   app.get("/agent/history", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const pageNumber = positiveInteger((request.query as { page?: unknown }).page ?? "1");
     if (pageNumber === null || !Number.isSafeInteger((pageNumber - 1) * 20)) return reply.code(400).send("Choose a positive page number.");
-    const total = input.store.countAgentVersions(coach.id);
+    const total = await input.store.countAgentVersions(coach.id);
     if (pageNumber > Math.max(1, Math.ceil(total / 20))) return reply.code(404).send("Version history page not found.");
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     return reply.type("text/html").send(page({ title: "Version history", coachName: coach.display_name,
-      body: historyBody(input.store.listAgentVersions(coach.id, 20, (pageNumber - 1) * 20), input.store.getAgent(coach.id).version_id, total, pageNumber) }));
+      body: historyBody(await input.store.listAgentVersions(coach.id, 20, (pageNumber - 1) * 20), (await input.store.getAgent(coach.id)).version_id, total, pageNumber) }));
   });
 
   app.get("/agent/versions/:id", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const id = positiveInteger((request.params as { id: string }).id);
-    const version = id === null ? undefined : input.store.getAgentVersion(coach.id, id);
+    const version = id === null ? undefined : await input.store.getAgentVersion(coach.id, id);
     if (!version) return reply.code(404).send("Agent version not found.");
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     return reply.type("text/html").send(page({ title: `Version ${version.version}`, coachName: coach.display_name,
-      body: versionBody(version, input.store.getAgent(coach.id).version_id === id) }));
+      body: versionBody(version, (await input.store.getAgent(coach.id)).version_id === id) }));
   });
 
   app.post("/agent/versions/:id/restore", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const id = positiveInteger((request.params as { id: string }).id);
-    if (id === null || !input.store.restoreAgentVersion(coach.id, id)) return reply.code(404).send("Agent version not found.");
+    if (id === null || !(await input.store.restoreAgentVersion(coach.id, id))) return reply.code(404).send("Agent version not found.");
     return reply.redirect("/agent?saved=1", 303);
   });
   app.get("/rankings", async (request, reply) => {
@@ -278,25 +357,25 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     if ((game !== undefined && (typeof game !== "string" || !isGameId(game))) || !Number.isSafeInteger(pageNumber) || !Number.isSafeInteger(offset)) {
       return reply.code(400).type("text/html").send(page({ title: "Rankings", body: '<h1 class="page-title">Invalid ranking filter</h1><p class="body">Choose an available game and a positive whole page number.</p><a class="pill pill-ghost" href="/rankings">View Rankings</a>' }));
     }
-    const coach = coachOf(request);
+    const coach = await coachOf(request);
     const gameId = game as GameId | undefined;
-    const result = input.store.rankings({ gameId, limit: 50, offset });
+    const result = await input.store.rankings({ gameId, limit: 50, offset });
     if (pageNumber > Math.max(1, Math.ceil(result.total / 50))) {
       return reply.code(404).type("text/html").send(page({ title: "Rankings", coachName: coach?.display_name, body: '<h1 class="page-title">Ranking page not found</h1><p class="body">This page has no results. Return to the first page.</p><a class="pill pill-ghost" href="/rankings">View Rankings</a>' }));
     }
-    return reply.type("text/html").send(page({ title: "Rankings", coachName: coach?.display_name, body: rankingsBody({ ...result, gameId, page: pageNumber, coachId: coach?.id, labels }) }));
+    return reply.type("text/html").send(page({ title: "Rankings", coachName: coach?.display_name, body: (input.demoMode ? '<p class="body"><strong>Simulated rankings</strong> reflect deterministic baseline matches, not AI or coaching performance.</p>' : "") + rankingsBody({ ...result, gameId, page: pageNumber, coachId: coach?.id, labels }) }));
   });
 
   app.get("/matches", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     reply.header("cache-control", "private, no-store").header("vary", "Cookie").type("text/html").send(page({
-      title: "Matches", coachName: coach.display_name, body: matchesBody(input.store.coachMatches(coach.id), labels),
+      title: "Matches", coachName: coach.display_name, body: matchesBody(await input.store.coachMatches(coach.id), labels, input.demoMode),
     }));
   });
 
   app.post("/matches", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const gameId = (request.body as { gameId?: string }).gameId ?? "";
     if (!isGameId(gameId)) return reply.code(400).send("Unknown game.");
@@ -304,66 +383,68 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     if (mode !== "ranked" && mode !== "practice") return reply.code(400).send("Unknown match mode.");
     if (mode === "practice") {
       if (!configured()) return reply.code(409).type("text/html").send(page({ title: "Practice unavailable", coachName: coach.display_name, body: '<h1 class="page-title">Practice unavailable</h1><p class="body">The model is not configured. Your agent needs a model to use its coaching instructions; the practice opponent runs locally.</p><a class="pill pill-ghost" href="/matches#create-match">Back to matches</a>' }));
-      const match = input.store.createPracticeMatch(coach.id, gameId);
-      loop(match.id);
+      const match = await input.store.createPracticeMatch(coach.id, gameId);
+      await loop(match.id);
       return reply.redirect(`/matches/${match.id}`, 303);
     }
-    const match = input.store.createMatch(coach.id, gameId);
+    const match = await input.store.createMatch(coach.id, gameId);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
 
   app.post("/matches/:id/rematch", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const id = (request.params as { id: string }).id;
-    const source = input.store.getMatch(id);
+    const source = await input.store.getMatch(id);
     if (!source) return reply.code(404).send("Match not found.");
-    if (!input.store.seats(id).some(seat => seat.coach_id === coach.id)) return reply.code(403).send("Only a participant can create a rematch.");
+    if (!(await input.store.seats(id)).some(seat => seat.coach_id === coach.id)) return reply.code(403).send("Only a participant can create a rematch.");
     if (source.status !== "finished") return reply.code(409).send("Finish this match before creating a rematch.");
     if (source.mode === "practice") {
       if (!configured()) return reply.code(409).send("The model is not configured.");
-      const match = input.store.createPracticeMatch(coach.id, source.game_id);
-      loop(match.id);
+      const match = await input.store.createPracticeMatch(coach.id, source.game_id);
+      await loop(match.id);
       return reply.redirect(`/matches/${match.id}`, 303);
     }
-    const match = input.store.createMatch(coach.id, source.game_id);
+    const match = await input.store.createMatch(coach.id, source.game_id);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
 
   app.post("/matches/:id/join", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const id = (request.params as { id: string }).id;
     if (!configured()) {
-      return reply.code(409).type("text/html").send(renderMatch(id, coach, "The model is not configured."));
+      return reply.code(409).type("text/html").send(await renderMatch(id, coach, "The model is not configured."));
     }
-    const joined = input.store.joinMatch(id, coach.id);
-    if (!joined.ok) return reply.code(409).type("text/html").send(renderMatch(id, coach, joined.error));
+    const joined = await input.store.joinMatch(id, coach.id);
+    if (!joined.ok) return reply.code(409).type("text/html").send(await renderMatch(id, coach, joined.error));
     const before = 0;
-    for (const event of input.store.events(id)) {
+    for (const event of await input.store.events(id)) {
       if (event.seq > before) hub.publish(id, event);
     }
-    loop(id);
+    await loop(id);
     return reply.redirect(`/matches/${id}`, 303);
   });
 
   app.get("/matches/:id", async (request, reply) => {
     const id = (request.params as { id: string }).id;
-    if (!input.store.getMatch(id)) return reply.code(404).send("Match not found.");
-    loop(id);
-    reply.type("text/html").send(renderMatch(id, coachOf(request)));
+    if (!(await input.store.getMatch(id))) return reply.code(404).send("Match not found.");
+    await loop(id);
+    reply.header("cache-control", "private, no-store").header("vary", "Cookie");
+    reply.type("text/html").send(await renderMatch(id, await coachOf(request)));
   });
 
   app.get("/matches/:id/coaching", async (request, reply) => {
-    const coach = requireCoach(request, reply);
+    const coach = await requireCoach(request, reply);
     if (!coach) return;
     const id = (request.params as { id: string }).id;
-    const match = input.store.getMatch(id);
+    const match = await input.store.getMatch(id);
     if (!match) return reply.code(404).send("Match not found.");
-    const seat = input.store.seats(id).find(row => row.coach_id === coach.id);
+    const seat = (await input.store.seats(id)).find(row => row.coach_id === coach.id);
     if (!seat) return reply.code(403).send("Coaching notes are available to match participants only.");
     if (match.status !== "finished" || match.first_seat === null) return reply.code(409).send("Coaching notes are available after the match finishes.");
-    const notes = coachingNotes(gameById(match.game_id)!, match.first_seat, input.store.parsedEvents(id), seat.seat);
+    const notes = coachingNotes(gameById(match.game_id)!, match.first_seat, await input.store.parsedEvents(id), seat.seat);
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     return reply.type("text/html").send(page({ title: "Coaching notes", coachName: coach.display_name,
       body: coachingBody(id, labels[match.game_id], notes, match.mode === "practice") }));
@@ -371,26 +452,26 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
 
   app.get("/matches/:id/position", async (request, reply) => {
     const id = (request.params as { id: string }).id;
-    const match = input.store.getMatch(id);
+    const match = await input.store.getMatch(id);
     if (!match) return reply.code(404).send({ error: "Match not found." });
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     const raw = (request.query as { seq?: unknown }).seq;
     const seq = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
-    const events = input.store.parsedEvents(id);
+    const events = await input.store.parsedEvents(id);
     if (!Number.isSafeInteger(seq) || seq < 0 || seq > (events.at(-1)?.seq ?? 0)) {
       return reply.code(400).send({ error: "Choose an existing event sequence." });
     }
-    return positionAt(gameById(match.game_id)!, match.first_seat, events, viewerFor(input.store, id, coachOf(request)), seq);
+    return positionAt(gameById(match.game_id)!, match.first_seat, events, await viewerFor(input.store, id, await coachOf(request)), seq);
   });
 
   app.get("/matches/:id/events", async (request, reply) => {
     const id = (request.params as { id: string }).id;
-    const match = input.store.getMatch(id);
+    const match = await input.store.getMatch(id);
     if (!match) return reply.code(404).send("Match not found.");
     const after = resumeCursor((request.query as { after?: string }).after, request.headers["last-event-id"]);
-    const viewer = viewerFor(input.store, id, coachOf(request));
+    const viewer = await viewerFor(input.store, id, await coachOf(request));
     const game = gameById(match.game_id)!;
-    loop(id);
+    await loop(id);
     reply.hijack();
     reply.raw.writeHead(200, {
       "content-type": "text/event-stream",
@@ -400,9 +481,9 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     // An idle waiting match has no body yet; announce the live connection immediately.
     reply.raw.flushHeaders();
     const seen = new Set<number>();
-    const sendMany = (rows: EventRow[]) => {
-      const history = input.store.parsedEvents(id);
-      const current = input.store.getMatch(id)!;
+    const sendMany = async (rows: EventRow[]) => {
+      const history = await input.store.parsedEvents(id);
+      const current = (await input.store.getMatch(id))!;
       const presented = new Map(timeline(game, current.first_seat, history, viewer).map(event => [event.seq, event]));
       for (const event of rows) {
         if (seen.has(event.seq) || event.seq <= after) continue;
@@ -411,10 +492,17 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
         reply.raw.write(`id: ${event.seq}\ndata: ${JSON.stringify({ event: presented.get(event.seq), view: position.view, firstSeat: position.firstSeat, names: position.names })}\n\n`);
       }
     };
+    let delivery = Promise.resolve();
+    const enqueue = (rows: EventRow[]) => {
+      delivery = delivery.then(() => sendMany(rows)).catch(() => {
+        app.log.error({ matchId: id }, "Match event stream stopped.");
+        reply.raw.end();
+      });
+    };
     let live = false;
     const pending: EventRow[] = [];
     const unsubscribe = hub.subscribe(id, (event) => {
-      if (live) sendMany([event]);
+      if (live) enqueue([event]);
       else pending.push(event);
     });
     const statuses = runnerListeners.get(id) ?? new Set<(state: RunnerState) => void>();
@@ -431,19 +519,26 @@ export function createApp(input: { store: Store; env: NodeJS.ProcessEnv; complet
     reply.raw.on("close", cleanup);
     reply.raw.on("error", cleanup);
     if (match.status === "active") sendStatus(runnerState(id));
-    sendMany(input.store.events(id));
+    await sendMany(await input.store.events(id));
     live = true;
-    if (pending.length) sendMany(pending);
+    if (pending.length) enqueue(pending);
   });
 
-  for (const id of input.store.activeMatchIds()) loop(id);
+  async function recoverExisting() {
+    for (const id of await input.store.activeMatchIds()) await loop(id);
+  }
+  const recovery = Promise.allSettled(input.recoverOnStartup === false ? [] : [recoverExisting()]);
+  app.addHook("onReady", async () => {
+    const [result] = await recovery;
+    if (result?.status === "rejected") throw result.reason;
+  });
 
   return app;
 }
 
-function viewerFor(store: Store, matchId: string, coach: Coach | undefined): Seat | "spectator" {
+async function viewerFor(store: ApplicationStore, matchId: string, coach: Coach | undefined): Promise<Seat | "spectator"> {
   if (!coach) return "spectator";
-  const seat = store.seats(matchId).find((row) => row.coach_id === coach.id);
+  const seat = (await store.seats(matchId)).find((row) => row.coach_id === coach.id);
   return seat ? seat.seat : "spectator";
 }
 
@@ -477,15 +572,15 @@ function authPage(title: string, action: string, submit: string, error = "", nex
   });
 }
 
-function matchPage(store: Store, id: string, coach: Coach | undefined, error = "", runner?: RunnerState, modelReady = false): string {
-  const match = store.getMatch(id);
+async function matchPage(store: ApplicationStore, id: string, coach: Coach | undefined, error = "", runner?: RunnerState, modelReady = false, demoMode = false): Promise<string> {
+  const match = await store.getMatch(id);
   if (!match) return page({ title: "Missing", body: "<p>Match not found.</p>" });
-  const seats = store.seats(id);
+  const seats = await store.seats(id);
   const names: Record<string, string> = {};
-  for (const seat of seats) names[String(seat.seat)] = store.coachById(seat.coach_id)?.display_name ?? (seat.coach_id === PRACTICE_COACH_ID ? PRACTICE_NAME : "");
-  const viewer = viewerFor(store, id, coach);
+  for (const seat of seats) names[String(seat.seat)] = (await store.coachById(seat.coach_id))?.display_name ?? (seat.coach_id === PRACTICE_COACH_ID ? PRACTICE_NAME : "");
+  const viewer = await viewerFor(store, id, coach);
   const game = gameById(match.game_id)!;
-  const parsed = store.parsedEvents(id);
+  const parsed = await store.parsedEvents(id);
   const view = viewFor(game, match.first_seat, parsed, viewer);
   const events = timeline(game, match.first_seat, parsed, viewer);
   const mine = coach ? seats.find((seat) => seat.coach_id === coach.id) : undefined;
@@ -493,7 +588,7 @@ function matchPage(store: Store, id: string, coach: Coach | undefined, error = "
   const path = `/matches/${id}`;
   const next = encodeURIComponent(path);
   const waiting = match.status !== "waiting" ? "" : `<div class="waiting-notice"><div>
-    <p class="body">${mine ? "Waiting for another coach. Share the match link below; opening it watches, and a signed-in coach must choose Join match." : coach ? "The second seat is open. Join match copies both coaches’ saved instructions and starts the agents." : "You are watching this invitation. Log in or create a coach, then choose Join match to take the open seat."}</p>
+    <p class="body">${mine ? "Waiting for another coach. Share the match link below; opening it watches, and a signed-in coach must choose Join match." : coach ? (demoMode ? "The second seat is open. Join match starts deterministic baseline play; saved instructions are ignored." : "The second seat is open. Join match copies both coaches’ saved instructions and starts the agents.") : "You are watching this invitation. Log in or create a coach, then choose Join match to take the open seat."}</p>
     ${!modelReady ? '<p class="body">The model is not configured. Joining is unavailable until it is configured.</p>' : ""}</div>
     ${canJoin ? `<form method="post" action="${path}/join"><button class="pill pill-primary" type="submit"${modelReady ? "" : " disabled"}>Join match</button></form>` : !coach ? `<div class="invitation-auth"><a class="pill pill-primary" href="/login?next=${next}">Log in to join</a><a class="pill pill-ghost" href="/register?next=${next}">Create a coach</a></div>` : ""}</div>`;
   const snapshots = seats
@@ -535,13 +630,13 @@ function matchPage(store: Store, id: string, coach: Coach | undefined, error = "
         <section class="activity-panel" aria-labelledby="activity-title"><div class="activity-header"><div class="section-heading"><h2 id="activity-title" class="section-title">Agent activity</h2><span id="event-count" class="count-badge">${events.length}</span></div><p id="connection-status" class="connection-status" role="status">${match.status === "finished" ? "Match complete" : "Connecting…"}</p></div><a class="mobile-board-link" href="#replay-controls">View board ↑</a><ol id="events" class="events" tabindex="0" aria-label="Agent action history"></ol></section></div>
       <section id="match-summary" class="panel match-summary" aria-labelledby="summary-heading" hidden><h2 id="summary-heading" class="section-title">Final match summary</h2><div id="summary-content"></div>
         ${mine ? `<div class="post-match-actions"><a class="pill pill-ghost" href="${path}/coaching">Coaching notes</a><a class="pill pill-ghost" href="/agent">Edit agent</a><form method="post" action="${path}/rematch"><button class="pill pill-primary" type="submit">Create rematch</button></form><p class="body">${match.mode === "practice" ? "A rematch starts a new practice match using your current saved agent." : `A rematch creates a new invitation for ${escapeHtml(labels[match.game_id])}. Share it with your opponent; they choose whether to join.`}</p></div>` : ""}</section>
-      <section class="coaching-section"><div class="section-heading"><h2 class="section-title">Behind the moves</h2><span class="snapshot-tag">${match.status === "waiting" ? "Copied when play begins" : "Instructions at match start"}</span></div><div class="snapshots">${snapshots}</div></section></div>
+      <section class="coaching-section"><div class="section-heading"><h2 class="section-title">Behind the moves</h2><span class="snapshot-tag">${demoMode ? "Saved instructions · Ignored in demo mode" : match.status === "waiting" ? "Copied when play begins" : "Instructions at match start"}</span></div><div class="snapshots">${snapshots}</div></section></div>
       <script id="boot" type="application/json">${JSON.stringify(boot).replaceAll("<", "\\u003c")}</script>
       <script>window.__events = ${JSON.stringify(events).replaceAll("<", "\\u003c")};</script>
       <script type="module" src="/client.js"></script>`,
   });
 }
 
-export function readModel(env: NodeJS.ProcessEnv): ModelEnv | null {
+export function readModel(env: Record<string, string | undefined>): ModelEnv | null {
   return modelEnv(env);
 }

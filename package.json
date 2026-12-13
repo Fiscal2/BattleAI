@@ -11,7 +11,12 @@
     "start": "node dist/server.js",
     "dev": "esbuild src/web/client.ts --bundle --outfile=public/client.js --format=esm && esbuild src/web/theme.ts --bundle --outfile=public/theme.js --format=iife && tsx src/server.ts",
     "test:e2e": "npm run build && playwright test",
-    "test:e2e:serve": "tsx tests/e2e/server.ts"
+    "test:e2e:serve": "tsx tests/e2e/server.ts",
+    "types:cloudflare": "node scripts/prepare-cloudflare-local.mjs && wrangler types --include-runtime false",
+    "check:cloudflare": "npm run types:cloudflare && tsc -p tsconfig.worker.json && wrangler deploy --dry-run --outdir worker-build",
+    "dev:cloudflare": "node scripts/prepare-cloudflare-local.mjs && npm run build && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8787 --test-scheduled",
+    "test:cloudflare": "playwright test --config playwright.cloudflare.config.ts",
+    "test:cloudflare:storage": "vitest run --config vitest.cloudflare.config.ts"
   },
   "dependencies": {
     "argon2": "^0.45.1",
@@ -20,6 +25,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
+    "@cloudflare/workers-types": "5.20261210.1",
     "@fontsource/geist": "^5.3.0",
     "@fontsource/geist-mono": "^5.3.0",
     "@playwright/test": "1.63.0",
@@ -28,6 +34,8 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "wrangler": "4.173.1",
+    "miniflare": "5.20261208.1"
   }
 }
