@@ -1,6 +1,6 @@
 import type { RankingRow } from "../store/db.js";
 import type { GameId } from "../rules/types.js";
-import { escapeHtml } from "./page.js";
+import { escapeHtml, selectChevron } from "./page.js";
 
 export function rankingsBody(input: {
   rows: RankingRow[]; total: number; gameId?: GameId; page: number; coachId?: string;
@@ -19,7 +19,7 @@ export function rankingsBody(input: {
   }).join("");
   return `<div class="page-heading"><h1 class="page-title">Rankings</h1><p class="body">The coaches behind the agents. Finished matches between coaches count.</p></div>
     <div class="rankings-toolbar"><form class="ranking-filter" method="get" action="/rankings">
-      <label for="ranking-game" class="sr-only">Game</label><select id="ranking-game" name="game"><option value="all"${game === "all" ? " selected" : ""}>All games</option>${(Object.keys(input.labels) as GameId[]).map(id => `<option value="${id}"${game === id ? " selected" : ""}>${escapeHtml(input.labels[id])}</option>`).join("")}</select>
+      <label for="ranking-game" class="sr-only">Game</label><span class="select-control"><select id="ranking-game" name="game"><option value="all"${game === "all" ? " selected" : ""}>All games</option>${(Object.keys(input.labels) as GameId[]).map(id => `<option value="${id}"${game === id ? " selected" : ""}>${escapeHtml(input.labels[id])}</option>`).join("")}</select>${selectChevron}</span>
       <button class="pill pill-ghost" type="submit">Apply filter</button></form><span class="body">${input.total} coach${input.total === 1 ? "" : "es"} with finished matches</span></div>
     ${rows ? `<p class="ranking-scroll-hint">Scroll horizontally to see all statistics.</p><section class="panel rankings-panel" aria-label="Leaderboard"><div class="rankings-scroll" role="region" aria-label="Ranking results" tabindex="0">
       <table class="rankings-table" aria-describedby="ranking-method"><caption class="sr-only">${escapeHtml(gameName)} coach rankings</caption>

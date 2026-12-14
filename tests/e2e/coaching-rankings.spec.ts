@@ -66,16 +66,42 @@ test("signed-in phone navigation, table scrolling and Agent help remain usable",
   await context.addCookies([{ name: "session", value: sessions[0], url: base }]);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const width of [1440, 375]) {
+  for (const width of [1440, 375, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 812 });
     await page.goto("/agent");
     await expect(page.locator(".who")).toHaveJSProperty("tagName", "SPAN");
+    if (width === 320) {
+      const theme = (await page.locator("#theme-toggle").boundingBox())!;
+      const logout = (await page.getByRole("button", { name: "Log out", exact: true }).boundingBox())!;
+      expect(Math.abs(theme.y - logout.y)).toBeLessThanOrEqual(1);
+    }
     await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Rankings" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: info.outputPath(`agent-${width}.png`), fullPage: true });
     await page.getByRole("link", { name: "Rankings", exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: info.outputPath(`rankings-${width}.png`) });
+    const game = page.getByLabel("Game", { exact: true });
+    const chevron = page.locator(".ranking-filter .select-chevron");
+    await expect(game).toHaveCSS("appearance", "none");
+    for (const value of ["all", "tictactoe", "four", "checkers", "fleet"]) {
+      await game.selectOption(value);
+      const control = (await game.boundingBox())!;
+      const icon = (await chevron.boundingBox())!;
+      expect(control.x + control.width - icon.x - icon.width).toBeGreaterThanOrEqual(12);
+      const textEnd = await game.evaluate((node: HTMLSelectElement) => {
+        const style = getComputedStyle(node);
+        const context = document.createElement("canvas").getContext("2d")!;
+        context.font = style.font;
+        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.selectedOptions[0].text).width;
+      });
+      expect(icon.x - textEnd).toBeGreaterThanOrEqual(8);
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id,
+        { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 })).toBe("ranking-game");
+    }
+    await game.focus();
+    await expect(game).toBeFocused();
+    await expect(game).toHaveAccessibleName("Game");
     await page.getByLabel("Game", { exact: true }).selectOption("four");
     await page.getByRole("button", { name: "Apply filter" }).click();
     await expect(page.locator(".ranking-you")).toBeVisible();

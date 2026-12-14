@@ -200,7 +200,7 @@ test("replay controls reserve space for the speed arrow inside the pill", async 
     await page.setViewportSize({ width, height: 752 });
     await page.goto(`/matches/${ids.tic}`);
     const speed = page.getByRole("combobox", { name: "Playback speed" });
-    const icon = page.locator(".replay-speed-icon");
+    const icon = page.locator(".replay-speed-label .select-chevron");
     await expect(icon).toBeVisible();
     for (const value of ["0.5", "1", "2"]) {
       await speed.selectOption(value);
