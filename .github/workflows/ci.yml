@@ -30,10 +30,12 @@ jobs:
         run: npm ci
       - name: Unit and integration tests
         run: npm test
-      - name: Install Chromium and system dependencies
-        run: npx playwright install --with-deps chromium
+      - name: Install browser engines and system dependencies
+        run: npx playwright install --with-deps chromium webkit
       - name: Build, type checks, and browser tests
         run: npm run test:e2e
+      - name: WebKit dropdown regression tests
+        run: npx playwright test tests/e2e/select.spec.ts --browser=webkit --output=test-results-webkit
       - name: Cloudflare bundle and binding checks
         run: npm run check:cloudflare
       - name: Real D1 and Durable Object recovery tests
@@ -49,5 +51,6 @@ jobs:
             playwright-report/
             test-results/
             test-results-cloudflare/
+            test-results-webkit/
           if-no-files-found: ignore
           retention-days: 7

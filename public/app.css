@@ -150,7 +150,18 @@ form { margin: 0; }
 .pill-ghost { border-color: var(--ghost-border); background: transparent; color: var(--ghost-text); }
 .pill-ghost:hover { border-color: var(--hover-border); background: var(--hover-bg); color: var(--strong); }
 .select-control { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.select-control select { appearance: none; min-height: 44px; max-width: 100%; padding: 10px 40px 10px 16px; border: 1px solid var(--ghost-border); border-radius: 999px; background: var(--bg); font-size: 14px; font-weight: 500; cursor: pointer; }
+.select-control select, .select-trigger { appearance: none; min-height: 44px; max-width: 100%; padding: 10px 40px 10px 16px; border: 1px solid var(--ghost-border); border-radius: 999px; background: var(--bg); font-size: 14px; font-weight: 500; cursor: pointer; }
+/* The native select remains available when enhancement cannot load. */
+.select-control select[hidden], .select-menu[hidden] { display: none; }
+.select-trigger { min-width: 180px; text-align: left; line-height: 1.5; }
+.select-trigger:hover, .select-trigger[aria-expanded="true"] { border-color: var(--hover-border); background: var(--hover-bg); }
+.select-trigger[aria-expanded="true"] ~ .select-chevron { transform: translateY(-50%) rotate(180deg); }
+.select-menu { position: fixed; z-index: 30; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--ghost-border); border-radius: 16px; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+.select-option { position: relative; display: flex; align-items: center; min-height: 44px; padding: 10px 36px 10px 12px; border-radius: 10px; cursor: pointer; }
+.select-option:hover { background: var(--panel); }
+.select-option[aria-selected="true"] { background: var(--card); outline: 1px solid var(--ghost-border); outline-offset: -1px; color: var(--strong); }
+.select-option.is-current::after { content: ""; position: absolute; right: 16px; width: 5px; height: 9px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.select-option[aria-disabled="true"] { opacity: .45; cursor: default; }
 .select-chevron { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); width: 12px; height: 12px; pointer-events: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .error { color: var(--rose); padding: 16px 0; line-height: 1.6; }
 .game-graphic { width: 64px; height: 64px; }
@@ -396,7 +407,7 @@ form { margin: 0; }
 .replay-actions .pill { font-size: 12px; min-height: 36px; padding: 8px 14px; }
 .replay-actions .replay-step { width: 36px; padding: 8px; }
 .replay-step svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.replay-speed-label select { background: transparent; padding: 8px 40px 8px 14px; font-size: 12px; min-width: 84px; min-height: 36px; }
+.replay-speed-label select, .replay-speed-label .select-trigger { background: transparent; padding: 8px 40px 8px 14px; font-size: 12px; min-width: 84px; min-height: 36px; }
 .replay-error { color: var(--rose); font-size: 12px; line-height: 1.6; margin: 12px 0 0; }
 .replay-error:empty { display: none; }
 .event-select { display: grid; grid-column: 1 / -1; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 14px; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; min-width: 0; width: 100%; cursor: pointer; border-radius: 6px; }
@@ -419,7 +430,7 @@ form { margin: 0; }
 @media (max-width: 760px) {
   .mobile-board-link { display: block; padding: 12px 24px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--hairline); }
   .mobile-board-link:hover { color: var(--strong); }
-  .replay-actions .pill, .replay-speed-label select { min-height: 44px; }
+  .replay-actions .pill, .replay-speed-label select, .replay-speed-label .select-trigger { min-height: 44px; }
   .replay-actions .replay-step { width: 44px; }
 }
 @media (max-width: 480px) {

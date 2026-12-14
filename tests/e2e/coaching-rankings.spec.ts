@@ -1,3 +1,4 @@
+import { chooseOption } from "./select-helpers.js";
 import { expect, test } from "@playwright/test";
 const base = "http://127.0.0.1:3108";
 
@@ -48,12 +49,12 @@ test("public rankings count results, retain ties across pages, filter and explai
   await expect(rows.first().locator("td").first()).toHaveText("1");
   await expect(rows.last()).toContainText("League Bench");
   await expect(rows.last().locator("td")).toHaveText(["55", "0", "54", "0", "54", "0.0%", "2"]);
-  await page.getByLabel("Game", { exact: true }).selectOption("four");
+  await chooseOption(page, "Game", "Four in a Row");
   await page.getByRole("button", { name: "Apply filter" }).click();
   await expect(page).toHaveURL(/game=four$/);
   await expect(rows).toHaveCount(2);
   await expect(rows.first().locator("td")).toHaveText(["1", "0", "0", "1", "1", "0.0%", "0"]);
-  await page.getByLabel("Game", { exact: true }).selectOption("checkers");
+  await chooseOption(page, "Game", "Checkers");
   await page.getByRole("button", { name: "Apply filter" }).click();
   await expect(page.getByRole("heading", { name: "No finished matches yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Create a coach" })).toBeVisible();
@@ -82,28 +83,27 @@ test("signed-in phone navigation, table scrolling and Agent help remain usable",
     await page.getByRole("link", { name: "Rankings", exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: info.outputPath(`rankings-${width}.png`) });
-    const game = page.getByLabel("Game", { exact: true });
+    const game = page.getByRole("combobox", { name: "Game", exact: true });
     const chevron = page.locator(".ranking-filter .select-chevron");
-    await expect(game).toHaveCSS("appearance", "none");
-    for (const value of ["all", "tictactoe", "four", "checkers", "fleet"]) {
-      await game.selectOption(value);
+    for (const value of ["All games", "Tic-tac-toe", "Four in a Row", "Checkers", "Fleet"]) {
+      await chooseOption(page, "Game", value);
       const control = (await game.boundingBox())!;
       const icon = (await chevron.boundingBox())!;
       expect(control.x + control.width - icon.x - icon.width).toBeGreaterThanOrEqual(12);
-      const textEnd = await game.evaluate((node: HTMLSelectElement) => {
+      const textEnd = await game.evaluate((node: HTMLElement) => {
         const style = getComputedStyle(node);
         const context = document.createElement("canvas").getContext("2d")!;
         context.font = style.font;
-        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.selectedOptions[0].text).width;
+        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.textContent ?? "").width;
       });
       expect(icon.x - textEnd).toBeGreaterThanOrEqual(8);
       expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id,
-        { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 })).toBe("ranking-game");
+        { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 })).toBe("ranking-game-trigger");
     }
     await game.focus();
     await expect(game).toBeFocused();
     await expect(game).toHaveAccessibleName("Game");
-    await page.getByLabel("Game", { exact: true }).selectOption("four");
+    await chooseOption(page, "Game", "Four in a Row");
     await page.getByRole("button", { name: "Apply filter" }).click();
     await expect(page.locator(".ranking-you")).toBeVisible();
     if (width === 375) {

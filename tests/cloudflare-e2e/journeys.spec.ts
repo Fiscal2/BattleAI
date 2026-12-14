@@ -136,6 +136,12 @@ for (const game of ["tictactoe", "four", "checkers", "fleet"]) {
     await page.locator('.event-item[data-seq="2"] .event-select').click();
     await expect(page.locator("#replay-position")).toHaveText("Position after #2");
     const last = await expectFinished(page);
+    const speed = page.getByRole("combobox", { name: "Playback speed" });
+    await speed.focus();
+    await speed.press("End");
+    await speed.press("Enter");
+    await expect(speed).toHaveText("2×");
+    await expect(page.locator("#replay-speed")).toHaveValue("2");
     await expect(page.locator("#replay-position")).toHaveText("Position after #2");
     const persisted = await page.request.get(`${path}/position?seq=${last}`);
     expect(persisted.ok()).toBe(true);
@@ -260,7 +266,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/login");
-    for (const asset of ["/app.css", "/theme.js", "/client.js", "/fonts/geist-400.woff2", "/fonts/geist-mono-400.woff2"]) {
+    for (const asset of ["/app.css", "/theme.js", "/select.js", "/client.js", "/fonts/geist-400.woff2", "/fonts/geist-mono-400.woff2"]) {
       const response = await page.request.get(asset);
       expect(response.ok(), asset).toBe(true);
       const body = await response.body();
@@ -294,6 +300,15 @@ for (const width of [1440, 390]) {
       const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) }));
       expect(dimensions.content, `${route} horizontal overflow`).toBeLessThanOrEqual(dimensions.viewport);
     }
+    await page.goto("/rankings");
+    const game = page.getByRole("combobox", { name: "Game", exact: true });
+    await game.click();
+    await expect(page.getByRole("listbox", { name: "Game" })).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("option", { name: "Four in a Row", exact: true }).click();
+    await page.getByRole("button", { name: "Apply filter" }).click();
+    await expect(page).toHaveURL(/game=four$/);
+    await expect(game).toHaveText("Four in a Row");
     expect(errors).toEqual([]);
   });
 }

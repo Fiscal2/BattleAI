@@ -1,3 +1,4 @@
+import { chooseOption } from "./select-helpers.js";
 import { expect, test, type Page } from "@playwright/test";
 
 const base = "http://127.0.0.1:3108";
@@ -34,7 +35,7 @@ test("completed replay supports action selection, keyboard seeking, transport an
   await expect(page.locator(".board-caption")).toHaveText("Waiting for the second coach.");
   await page.getByRole("button", { name: "Return to latest" }).click();
   await expect(page.locator(".board-caption")).toContainText("wins");
-  await page.getByRole("combobox", { name: "Playback speed" }).selectOption("2");
+  await chooseOption(page, "Playback speed", "2×");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator("#replay-position")).toHaveText("Before the match");
   await expect(page.locator("#replay-position")).toHaveText("Position after #8", { timeout: 10_000 });
@@ -203,7 +204,7 @@ test("replay controls reserve space for the speed arrow inside the pill", async 
     const icon = page.locator(".replay-speed-label .select-chevron");
     await expect(icon).toBeVisible();
     for (const value of ["0.5", "1", "2"]) {
-      await speed.selectOption(value);
+      await chooseOption(page, "Playback speed", `${value}×`);
       const bounds = await speed.boundingBox();
       const arrow = await icon.boundingBox();
       expect(bounds).not.toBeNull(); expect(arrow).not.toBeNull();
@@ -211,21 +212,22 @@ test("replay controls reserve space for the speed arrow inside the pill", async 
       expect(bounds!.x + bounds!.width - arrow!.x - arrow!.width).toBeGreaterThanOrEqual(8);
       expect(arrow!.y - bounds!.y).toBeGreaterThanOrEqual(8);
       expect(bounds!.y + bounds!.height - arrow!.y - arrow!.height).toBeGreaterThanOrEqual(8);
-      const textEnd = await speed.evaluate((node: HTMLSelectElement) => {
+      const textEnd = await speed.evaluate((node: HTMLElement) => {
         const style = getComputedStyle(node);
         const canvas = document.createElement("canvas");
         const context = canvas.getContext("2d")!; context.font = style.font;
-        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.selectedOptions[0].text).width;
+        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.textContent ?? "").width;
       });
       expect(arrow!.x - textEnd).toBeGreaterThanOrEqual(6);
     }
     const arrow = await icon.boundingBox();
     const hitTarget = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, { x: arrow!.x + arrow!.width / 2, y: arrow!.y + arrow!.height / 2 });
-    expect(hitTarget).toBe("replay-speed");
-    await speed.selectOption("1"); await speed.focus();
+    expect(hitTarget).toBe("replay-speed-trigger");
+    await chooseOption(page, "Playback speed", "1×"); await speed.focus();
     await expect(speed).toBeFocused();
     await expect(speed).toHaveAccessibleName("Playback speed");
-    await expect(speed).toHaveValue("1");
+    await expect(speed).toHaveText("1×");
+    await expect(page.locator("#replay-speed")).toHaveValue("1");
     await page.locator(".replay-transport").screenshot({ path: info.outputPath(`speed-${width}.png`) });
   }
 });

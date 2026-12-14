@@ -3,6 +3,7 @@ dist
 data
 public/client.js
 public/theme.js
+public/select.js
 .env
 test-results
 playwright-report
@@ -11,3 +12,4 @@ playwright-report
 .dev.vars.*
 worker-build
 test-results-cloudflare/
+test-results-webkit/

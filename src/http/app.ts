@@ -204,6 +204,9 @@ export function createApp(input: {
   app.get("/client.js", async (_request, reply) => {
     reply.type("text/javascript").send(await readFile(join(root, "public/client.js")));
   });
+  app.get("/select.js", async (_request, reply) => {
+    reply.type("text/javascript").send(await readFile(join(root, "public/select.js")));
+  });
   app.get("/theme.js", async (_request, reply) => {
     reply.type("text/javascript").send(await readFile(join(root, "public/theme.js")));
   });

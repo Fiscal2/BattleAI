@@ -36,6 +36,7 @@ export function page(input: { title: string; coachName?: string; body: string; a
   <title>${escapeHtml(input.title)}</title>
   <meta name="theme-color" content="#0a0a0a">
   <script src="/theme.js"></script>
+  <script src="/select.js" defer></script>
   <link rel="preload" href="/fonts/geist-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -73,7 +74,7 @@ export function replayControls(seq: number): string {
       <button id="replay-prev" class="pill pill-ghost replay-step" type="button" aria-label="Previous event"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
       <button id="replay-play" class="pill pill-ghost" type="button">Play</button>
       <button id="replay-next" class="pill pill-ghost replay-step" type="button" aria-label="Next event"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
-      <label class="select-control replay-speed-label"><span class="sr-only">Playback speed</span><select id="replay-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>${selectChevron}</label>
+      <span class="select-control replay-speed-label"><select id="replay-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>${selectChevron}</span>
     </div><button id="replay-live" class="pill pill-ghost" type="button">Return to live</button></div>
     <p id="replay-error" class="replay-error" role="status"></p>
   </section>`;

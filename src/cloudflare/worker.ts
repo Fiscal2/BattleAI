@@ -16,7 +16,7 @@ export default {
     if (env.DEMO_MODE !== "true") return new Response("Demo configuration is invalid.", { status: 503 });
     const url = new URL(request.url);
     if (url.pathname === "/health") return Response.json({ status: "ok", mode: "deterministic-demo" });
-    if (url.pathname === "/app.css" || url.pathname === "/client.js" || url.pathname === "/theme.js" || url.pathname.startsWith("/fonts/")) {
+    if (url.pathname === "/app.css" || url.pathname === "/client.js" || url.pathname === "/theme.js" || url.pathname === "/select.js" || url.pathname.startsWith("/fonts/")) {
       const alias = aliases[url.pathname.slice("/fonts/".length)];
       if (url.pathname.startsWith("/fonts/") && alias) url.pathname = `/fonts/${alias}`;
       return env.ASSETS.fetch(new Request(url, request));
