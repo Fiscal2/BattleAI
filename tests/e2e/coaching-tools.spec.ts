@@ -167,7 +167,7 @@ for (const game of games) {
     await expect(page.getByRole("heading", { name: "Final match summary" })).toBeVisible();
     await expect(page.locator("#connection-status")).toHaveText("Match complete");
     await expect(page.locator("#summary-content")).not.toContainText(/forfeit/i);
-    await expect(page.locator(".match-meta")).toContainText("Practice · Unranked");
+    await expect(page.locator(".match-meta")).toContainText("AI practice · Unranked");
     await expect(page.locator(".snapshot").first()).toContainText("My next match: use only legal actions.");
     await page.getByRole("link", { name: "Coaching notes", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Coaching notes", exact: true })).toBeVisible();
@@ -189,7 +189,7 @@ for (const game of games) {
     await page.goto(path);
     await page.getByRole("button", { name: "Create rematch", exact: true }).click();
     await expect(page).not.toHaveURL(`${base}${path}`);
-    await expect(page.locator(".match-meta")).toContainText("Practice · Unranked");
+    await expect(page.locator(".match-meta")).toContainText("AI practice · Unranked");
     await expect(page.locator("#connection-status")).toHaveText("Match complete");
     await expect(page.locator("#summary-content")).not.toContainText(/forfeit/i);
     await page.goto("/rankings");

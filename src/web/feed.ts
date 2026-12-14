@@ -27,11 +27,12 @@ export function resultText(payload: Record<string, unknown>, names: Record<strin
   if (payload.result === "draw") return { title: "Draw", detail: "The match ended in a draw." };
   if (payload.result === "forfeit") {
     const loser = isSeat(payload.forfeitSeat) ? agentName(names, payload.forfeitSeat) : null;
-    const cause = payload.forfeitCause === "invalid_action" ? "invalid actions"
-      : payload.forfeitCause === "model_error" ? "model errors" : null;
+    const cause = payload.forfeitCause === "budget_exhausted" ? " because the AI budget or request limit was reached"
+      : payload.forfeitCause === "invalid_action" ? " after invalid actions"
+      : payload.forfeitCause === "model_error" ? " after model errors" : "";
     return {
       title: winner ? `${winner} wins by forfeit` : "Match ended by forfeit",
-      detail: `${loser ? `${loser} forfeited` : "Forfeit"}${cause ? ` after ${cause}` : ""}.`,
+      detail: `${loser ? `${loser} forfeited` : "Forfeit"}${cause}.`,
     };
   }
   return { title: winner ? `${winner} wins` : "Match finished", detail: "" };

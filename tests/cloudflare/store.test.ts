@@ -121,7 +121,7 @@ describe(`D1 storage (${process.env.STORE_MINIFLARE_MODULE ? "local D1" : "SQLit
     expect([0, 1]).toContain(practice.first_seat);
     expect(practice.started_at).toBe(practice.created_at);
     const seats = await store.seats(practice.id);
-    expect(JSON.parse(seats[0].snapshot_json)).toEqual({ ...revised, versionId: version, results: ["four, Other, name, loss invalid_action"] });
+    expect(JSON.parse(seats[0].snapshot_json)).toEqual({ ...revised, versionId: version, results: ["Demo: four, Other, name, loss invalid_action"] });
     expect(seats[1].coach_id).toBe(PRACTICE_COACH_ID);
     expect(JSON.parse(seats[1].snapshot_json)).toMatchObject({ persona: expect.stringContaining("Deterministic"), results: [] });
     expect(await store.coachById(PRACTICE_COACH_ID)).toBeUndefined();
@@ -134,7 +134,7 @@ describe(`D1 storage (${process.env.STORE_MINIFLARE_MODULE ? "local D1" : "SQLit
       expect.objectContaining({ id: version, rankedPlayed: 1, rankedLosses: 1, practicePlayed: 1, practiceDraws: 1 }),
       expect.objectContaining({ rankedPlayed: 0, practicePlayed: 0 }),
     ]);
-    expect((await store.record(me.id)).map(row => row.line)).toContain("Practice: fleet, Practice opponent, draw");
+    expect((await store.record(me.id)).map(row => row.line)).toContain("Demo practice: fleet, Practice opponent, draw");
     expect((await store.record(me.id)).find(row => row.match.id === practice.id)?.opponent).toBe(PRACTICE_NAME);
     expect((await store.rankings({ limit: 20, offset: 0 })).rows).toEqual([
       { coachId: other.id, displayName: "Other, name", played: 1, wins: 1, losses: 0, draws: 0, forfeits: 0, rank: 1 },
@@ -166,8 +166,8 @@ describe(`D1 storage (${process.env.STORE_MINIFLARE_MODULE ? "local D1" : "SQLit
     expect(fixture.queryCount()).toBe(5);
     expect(fixture.queryCount()).toBeLessThan(50);
     const seats = await store.seats(match.id);
-    expect(JSON.parse(seats[0].snapshot_json).results).toEqual(games.slice(2).reverse().map(game => `${game}, Guest, loss model_error`));
-    expect(JSON.parse(seats[1].snapshot_json).results).toEqual(games.slice(2).reverse().map(game => `${game}, Host, win`));
+    expect(JSON.parse(seats[0].snapshot_json).results).toEqual(games.slice(2).reverse().map(game => `Demo: ${game}, Guest, loss model_error`));
+    expect(JSON.parse(seats[1].snapshot_json).results).toEqual(games.slice(2).reverse().map(game => `Demo: ${game}, Host, win`));
     fixture.resetQueryCount();
     expect((await store.snapshotFor(host.id)).results).toHaveLength(10);
     expect(fixture.queryCount()).toBe(1);
@@ -207,7 +207,7 @@ describe(`D1 storage (${process.env.STORE_MINIFLARE_MODULE ? "local D1" : "SQLit
     expect(discovery[0]).toMatchObject({ mySeat: 0, opponentName: "Other" });
     expect(discovery[1]).toMatchObject({ opponentName: null, winnerSeat: null, startedAt: null, endedAt: null });
     expect(discovery[2]).toMatchObject({ mySeat: 1, opponentName: "Other", result: "draw" });
-    expect((await store.record(me.id)).map(row => row.line)).toEqual(["four, Other, draw"]);
+    expect((await store.record(me.id)).map(row => row.line)).toEqual(["Demo: four, Other, draw"]);
     expect(await store.coachMatches("missing")).toEqual([]);
   });
 

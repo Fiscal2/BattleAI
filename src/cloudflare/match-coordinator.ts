@@ -3,6 +3,7 @@ import { openD1Store } from "../store/d1.js";
 import { gameById } from "../rules/index.js";
 import { playTurn } from "../match/runner.js";
 import { demoCompleter } from "../match/demo.js";
+import { createOpenRouterCompleter } from "../model/openrouter.js";
 
 /** Exactly one coordinator per match. Only alarms advance the game. */
 export class MatchCoordinator extends DurableObject<Env> {
@@ -29,7 +30,11 @@ export class MatchCoordinator extends DurableObject<Env> {
         await this.ctx.storage.deleteAlarm();
         return;
       }
-      const result = await playTurn({ store, matchId, game: gameById(match.game_id)!, complete: demoCompleter });
+      // Engine is frozen on creation; missing credentials must never turn an AI game into a demo.
+      const complete = match.engine === "demo" ? demoCompleter
+        : match.mode === "practice" ? createOpenRouterCompleter(this.env.OPENROUTER_API_KEY ?? "", amount => store.reserveAIRequest(matchId, amount))
+        : async () => ({ error: "Hosted AI is available only for practice.", category: "provider" as const });
+      const result = await playTurn({ store, matchId, game: gameById(match.game_id)!, complete });
       await this.ctx.storage.delete("failures");
       if (result === "finished") await this.ctx.storage.deleteAlarm();
       else await this.ctx.storage.setAlarm(Date.now() + 500);

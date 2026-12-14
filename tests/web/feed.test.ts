@@ -92,6 +92,16 @@ describe("readable action formatting", () => {
 });
 
 describe("result and lifecycle formatting", () => {
+  it("identifies a budget forfeit in the replay feed", () => {
+    const event: ShownEvent = { seq: 4, type: "result", payload: {
+      result: "forfeit", winnerSeat: 1, forfeitSeat: 0, forfeitCause: "budget_exhausted",
+    } };
+    expect(formatEvent(event, context)).toMatchObject({
+      agent: "Bea", seat: 1, title: "Bea wins by forfeit",
+      detail: "Ada forfeited because the AI budget or request limit was reached.",
+    });
+  });
+
   it.each(["model_error", "invalid_action"])("shows the forfeit winner, loser and %s cause", (cause) => {
     const event: ShownEvent = { seq: 4, type: "result", payload: { result: "forfeit", winnerSeat: 0, forfeitSeat: 1, forfeitCause: cause } };
     expect(formatEvent(event, context)).toMatchObject({ agent: "Ada", seat: 0, title: "Ada wins by forfeit", detail: cause === "model_error" ? "Bea forfeited after model errors." : "Bea forfeited after invalid actions." });

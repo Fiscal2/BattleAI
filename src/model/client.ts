@@ -11,7 +11,7 @@ export type ModelEnv = {
 
 export type Completion =
   | { content: string }
-  | { error: string; category?: "provider" | "invalid_reply" };
+  | { error: string; category?: "provider" | "invalid_reply" | "budget" };
 
 export function modelEnv(source: Record<string, string | undefined>): ModelEnv | null {
   const baseUrl = source.MODEL_BASE_URL?.replace(/\/$/, "");

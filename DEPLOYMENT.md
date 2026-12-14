@@ -1,12 +1,12 @@
-# Private Cloudflare demo
+# Private Cloudflare deployment
 
-The hosted build runs on Cloudflare Workers, D1 and SQLite-backed Durable Objects. Use a **Workers Free** account; this configuration does not activate a subscription. Free quotas are shared with other applications in the account. Exceeding them can interrupt the demo. No paid AI binding, model credential or model request is used.
+The hosted build runs on Cloudflare Workers, D1 and SQLite-backed Durable Objects. Use a **Workers Free** account; this configuration does not activate a subscription. Free quotas are shared with other applications in the account. Exceeding them can interrupt the demo. Demo play makes no model requests. Optional AI practice uses a separately capped OpenRouter key; it does not change the Cloudflare subscription.
 
-This is a deterministic demonstration: all four games are playable, but saved persona, playbook and context text does not influence the fixed strategies. The UI labels simulated matches and rankings. Agent editing, presets, version history, invitations, practice, rematches, live activity, replay, coaching notes and both themes remain available. The local Node build still supports a configured model.
+All four games support deterministic demo play. Optional **AI practice** uses saved persona, playbook and context with Gemini 3.8 Flash for the coach’s agent; its opponent uses fixed rules. AI practice is unranked. Demo instructions do not influence moves, and Rankings remain simulated. The UI identifies the engine on each practice match and preserves it on rematch. Agent editing, presets, version history, invitations, practice, rematches, live activity, replay, coaching notes and both themes remain available. The local Node build still supports a configured model.
 
 ## Access
 
-Give the professor the deployment URL and the shared access password separately. The first screen is **Private demo**. After unlocking, they can register a coach and select **Practice opponent** to run a game without another person. Both seats use deterministic strategies in this deployment.
+Give the professor the deployment URL and the shared access password separately. The first screen is **Private demo**. After unlocking, they can register a coach and select **Demo · Practice opponent** for deterministic play or **AI practice** for actual model calls. Neither needs another person. The deployment is [BattleAI](https://battleai.zacharyross3.workers.dev).
 
 The gate is checked on the server before application pages, POST actions, rankings, replay JSON and event streams. Public CSS, fonts, theme/client scripts and `/health` contain no account or match data. The signed access cookie lasts seven days and is HttpOnly, SameSite=Lax and Secure over HTTPS. This shared password grants access to the demo; coach login still controls agent edits and private coaching notes. Anyone given the shared password can share it again.
 
@@ -16,6 +16,18 @@ Production requires two Cloudflare secrets:
 - `SITE_SESSION_SECRET`: a separately generated random signing secret, at least 32 random bytes.
 
 Missing secrets fail closed. Changing either secret invalidates existing access cookies. Store them with `wrangler secret bulk` from a protected local JSON file or `wrangler secret put`; never put the shared password or production secrets in Git. Account passwords use the same scrypt parameters. Existing local Argon2 accounts are not copied to the new database.
+
+## Optional AI practice
+
+Set a dedicated ordinary OpenRouter key to a **non-resetting spending limit of $5 or less** in OpenRouter, then run `npx wrangler secret put OPENROUTER_API_KEY` and paste it into the masked prompt. Do not use a management/provisioning key or paste it into chat, source, the website, or an environment variable in a shell command. The existing site gate and coach login remain required.
+
+The server checks key limits before creating an AI match and before each completion. The D1 ledger reserves a conservative amount before every completion POST, with a $5 lifetime ceiling, 1,000 requests globally and 160 per match. Reservations include prompt bytes, output/reasoning token allowance and a margin at fixed provider price ceilings. They are **not actual billed usage** and are never refunded, including timeouts or lost responses. AI can therefore stop before $5 is spent. The provider key cap is a second boundary; concurrent requests still use atomic database admission. No UI action resets the ledger.
+
+Only the coach’s seat uses `google/gemini-3.8-flash`. Requests cap output at 2,048 tokens and the serialized messages at 32,000 bytes, and disallow providers above $0.825/M input tokens, $4.125/M output tokens or any per-request fee. Routing requires support for the submitted parameters. If pricing or support changes, AI fails explicitly; demo remains available. Saved instructions and game state are sent to OpenRouter; the key remains a server secret, and private reasoning is not persisted.
+
+Apply `0002_ai_practice.sql` before deploying AI-capable code. Legacy D1 matches become `demo`; the separate local Node SQLite migration preserves its model-backed matches as `ai`. Keep the dedicated database name `battleai-demo` and its ID unchanged: the Worker was renamed in place to `battleai`, preserving secrets and Durable Object identity. Existing host cookies do not transfer to the new address.
+
+Do not roll back to a demo-only coordinator while AI matches are active: that old code cannot honor their engine. Remove the OpenRouter secret to disable new AI admission, let active matches finish or fail explicitly, and deploy a compatible forward fix. Never clear the append-only budget ledger to retry a deployment.
 
 ## Local verification
 
@@ -66,7 +78,7 @@ Export the dedicated database before removing resources:
 npx wrangler d1 export DB --remote --output battleai-demo-backup.sql
 ```
 
-Keep that export private: it contains account and match data. Remove the **battleai-demo** Worker and its cron, then the dedicated D1 database when its data is no longer needed. Check Durable Object namespace/storage removal in the Cloudflare dashboard. Do not delete unrelated account resources or change the account's plan. Rotating the access secrets immediately revokes access while retaining the data.
+Keep that export private: it contains account and match data. Remove the **battleai** Worker and its cron, then the dedicated D1 database when its data is no longer needed. Check Durable Object namespace/storage removal in the Cloudflare dashboard. Do not delete unrelated account resources or change the account's plan. Rotating the access secrets immediately revokes access while retaining the data.
 
 ## References
 

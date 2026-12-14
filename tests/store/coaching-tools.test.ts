@@ -203,7 +203,7 @@ describe("coaching versions and practice storage", () => {
     ]);
     expect(store.listAgentVersions(other.id)[0]).toMatchObject({ rankedPlayed: 6, rankedWins: 1, rankedLosses: 4, rankedDraws: 1 });
     const practiceRecord = store.record(me.id).find(row => row.match.id === next.id)!;
-    expect(practiceRecord).toMatchObject({ opponent: PRACTICE_NAME, line: "Practice: four, Practice opponent, loss model_error" });
+    expect(practiceRecord).toMatchObject({ opponent: PRACTICE_NAME, line: "AI practice: four, Practice opponent, loss model_error" });
     expect(store.snapshotFor(me.id).results).toContain(practiceRecord.line);
     expect(store.record(me.id).find(row => row.match.id === win)?.line).toBe("four, Other, win");
   });

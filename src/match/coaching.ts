@@ -150,6 +150,13 @@ function summary(result: Event | undefined, outcome: Outcome, seat: Seat, lastSe
     const own = result.payload.forfeitSeat === seat;
     const cause = result.payload.forfeitCause;
     const provider = cause === "model_error";
+    if (cause === "budget_exhausted") {
+      return {
+        seq, title: "Match ended by forfeit",
+        evidence: `${own ? "Your agent" : "The opponent"} forfeited because the AI budget or request limit was reached.${citation}`,
+        suggestion: "Demo matches remain available without AI allowance. This result does not establish a coaching or tactical failure.",
+      };
+    }
     return {
       seq, title: "Match ended by forfeit",
       evidence: `${own ? "Your agent" : "The opponent"} forfeited${provider ? " after repeated provider errors" : cause === "invalid_action" ? " after repeated invalid replies/actions" : " (no recognized cause recorded)"}.${citation}`,

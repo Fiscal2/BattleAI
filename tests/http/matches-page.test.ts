@@ -78,8 +78,10 @@ describe("matches page body", () => {
       [{ result: "draw" }, "Draw"],
       [{ result: "forfeit", winnerSeat: mySeat, forfeitSeat: opposite, forfeitCause: "invalid_action" }, "Won by forfeit"],
       [{ result: "forfeit", winnerSeat: mySeat, forfeitSeat: opposite, forfeitCause: "model_error" }, "Won by forfeit"],
+      [{ result: "forfeit", winnerSeat: mySeat, forfeitSeat: opposite, forfeitCause: "budget_exhausted" }, "Won by forfeit"],
       [{ result: "forfeit", winnerSeat: opposite, forfeitSeat: mySeat, forfeitCause: "invalid_action" }, "Lost by forfeit (invalid action)"],
       [{ result: "forfeit", winnerSeat: opposite, forfeitSeat: mySeat, forfeitCause: "model_error" }, "Lost by forfeit (model error)"],
+      [{ result: "forfeit", winnerSeat: opposite, forfeitSeat: mySeat, forfeitCause: "budget_exhausted" }, "Lost by forfeit (AI budget or request limit reached)"],
     ];
     for (const [metadata, expected] of cases) {
       const html = matchesBody([row({ status: "finished", mySeat, opponentName: "Name, win, loss", ...metadata })], labels);

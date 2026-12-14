@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { GameId, Seat } from "../rules/types.js";
 
-import { PRACTICE_COACH_ID, PRACTICE_NAME } from "./contract.js";
+import { AI_BUDGET_MICROS, AI_MATCH_REQUEST_LIMIT, AI_REQUEST_LIMIT, PRACTICE_COACH_ID, PRACTICE_NAME } from "./contract.js";
 export { PRACTICE_COACH_ID, PRACTICE_NAME } from "./contract.js";
 
 export type Coach = {
@@ -60,12 +60,13 @@ export type MatchRow = {
   id: string;
   game_id: GameId;
   mode: "ranked" | "practice";
+  engine: "demo" | "ai";
   status: "waiting" | "active" | "finished";
   first_seat: Seat | null;
   result: "" | "decided" | "draw" | "forfeit";
   winner_seat: Seat | null;
   forfeit_seat: Seat | null;
-  forfeit_cause: "" | "invalid_action" | "model_error";
+  forfeit_cause: "" | "invalid_action" | "model_error" | "budget_exhausted";
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -75,6 +76,7 @@ export type CoachMatch = {
   id: string;
   gameId: GameId;
   mode: MatchRow["mode"];
+  engine: MatchRow["engine"];
   status: MatchRow["status"];
   result: MatchRow["result"];
   winnerSeat: Seat | null;
@@ -168,6 +170,21 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT NOT NULL,
   PRIMARY KEY (match_id, seq)
 );
+CREATE TABLE IF NOT EXISTS ai_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  match_id TEXT NOT NULL,
+  reserved_micros INTEGER NOT NULL CHECK (typeof(reserved_micros) = 'integer' AND reserved_micros > 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ai_requests_match_id ON ai_requests (match_id);
+CREATE TRIGGER IF NOT EXISTS ai_requests_no_update BEFORE UPDATE ON ai_requests
+BEGIN
+  SELECT RAISE(ABORT, 'AI request reservations are append-only.');
+END;
+CREATE TRIGGER IF NOT EXISTS ai_requests_no_delete BEFORE DELETE ON ai_requests
+BEGIN
+  SELECT RAISE(ABORT, 'AI request reservations are append-only.');
+END;
 `;
 
 export function openStore(path: string) {
@@ -180,6 +197,9 @@ export function openStore(path: string) {
     const columns = (table: string) => (db.pragma(`table_info(${table})`) as Array<{ name: string }>).map(row => row.name);
     if (!columns("matches").includes("mode")) {
       db.exec("ALTER TABLE matches ADD COLUMN mode TEXT NOT NULL DEFAULT 'ranked' CHECK (mode IN ('ranked', 'practice'))");
+    }
+    if (!columns("matches").includes("engine")) {
+      db.exec("ALTER TABLE matches ADD COLUMN engine TEXT NOT NULL DEFAULT 'ai' CHECK (engine IN ('demo', 'ai'))");
     }
     if (!columns("agents").includes("version_id")) {
       db.exec("ALTER TABLE agents ADD COLUMN version_id INTEGER REFERENCES agent_versions(id)");
@@ -294,7 +314,9 @@ export function openStore(path: string) {
     let word: "win" | "loss" | "draw" = "loss";
     if (match.result === "draw") word = "draw";
     else if (mine && match.winner_seat === mine.seat) word = "win";
-    let line = `${match.mode === "practice" ? "Practice: " : ""}${match.game_id}, ${opponentName}, ${word}`;
+    const prefix = match.mode === "practice" ? (match.engine === "demo" ? "Demo practice: " : "AI practice: ")
+      : match.engine === "demo" ? "Demo: " : "";
+    let line = `${prefix}${match.game_id}, ${opponentName}, ${word}`;
     if (word === "loss" && mine && match.forfeit_seat === mine.seat && match.forfeit_cause) {
       line += ` ${match.forfeit_cause}`;
     }
@@ -316,15 +338,15 @@ export function openStore(path: string) {
     return coachId === PRACTICE_COACH_ID ? PRACTICE_NAME : coachById(coachId)?.display_name;
   }
 
-  const practiceTx = db.transaction((coachId: string, gameId: GameId): MatchRow => {
+  const practiceTx = db.transaction((coachId: string, gameId: GameId, engine: MatchRow["engine"] = "ai"): MatchRow => {
     const coach = coachById(coachId);
     if (!coach || coachId === PRACTICE_COACH_ID || !getAgent(coachId)) throw new Error("Coach not found.");
     const id = randomUUID();
     const stamp = now();
     db.prepare(
-      `INSERT INTO matches (id, game_id, mode, status, first_seat, created_at, started_at)
-       VALUES (?, ?, 'practice', 'active', ?, ?, ?)`,
-    ).run(id, gameId, randomInt(2), stamp, stamp);
+      `INSERT INTO matches (id, game_id, engine, mode, status, first_seat, created_at, started_at)
+       VALUES (?, ?, ?, 'practice', 'active', ?, ?, ?)`,
+    ).run(id, gameId, engine, randomInt(2), stamp, stamp);
     const bot: Snapshot = {
       persona: "Deterministic baseline practice opponent.",
       playbook: "Choose legal actions using the game's fixed baseline strategy.",
@@ -440,14 +462,14 @@ export function openStore(path: string) {
       }).immediate();
     },
     createPracticeMatch: practiceTx.immediate,
-    createMatch(coachId: string, gameId: GameId): MatchRow {
+    createMatch(coachId: string, gameId: GameId, engine: MatchRow["engine"] = "ai"): MatchRow {
       const id = randomUUID();
       const stamp = now();
       const coach = coachById(coachId);
       db.prepare(
-        `INSERT INTO matches (id, game_id, status, result, forfeit_cause, created_at)
-         VALUES (?, ?, 'waiting', '', '', ?)`,
-      ).run(id, gameId, stamp);
+        `INSERT INTO matches (id, game_id, engine, status, result, forfeit_cause, created_at)
+         VALUES (?, ?, ?, 'waiting', '', '', ?)`,
+      ).run(id, gameId, engine, stamp);
       db.prepare(
         `INSERT INTO seats (match_id, seat, coach_id, snapshot_json) VALUES (?, 0, ?, '{}')`,
       ).run(id, coachId);
@@ -455,6 +477,21 @@ export function openStore(path: string) {
       return getMatch(id)!;
     },
     getMatch,
+    hasAIAllowance(reservedMicros: number): boolean {
+      if (!Number.isSafeInteger(reservedMicros) || reservedMicros <= 0 || reservedMicros > AI_BUDGET_MICROS) return false;
+      const row = db.prepare(`SELECT COUNT(*) < ? AND COALESCE(SUM(reserved_micros), 0) + ? <= ? AS available
+        FROM ai_requests`).get(AI_REQUEST_LIMIT, reservedMicros, AI_BUDGET_MICROS) as { available: number };
+      return row.available === 1;
+    },
+    reserveAIRequest(matchId: string, reservedMicros: number): boolean {
+      if (!Number.isSafeInteger(reservedMicros) || reservedMicros <= 0 || reservedMicros > AI_BUDGET_MICROS) return false;
+      return db.prepare(`INSERT INTO ai_requests (match_id, reserved_micros)
+        SELECT @matchId, @reservedMicros
+        WHERE EXISTS (SELECT 1 FROM matches WHERE id = @matchId AND status = 'active' AND mode = 'practice' AND engine = 'ai')
+          AND (SELECT COUNT(*) < @requestLimit AND COALESCE(SUM(reserved_micros), 0) + @reservedMicros <= @budgetMicros FROM ai_requests)
+          AND (SELECT COUNT(*) FROM ai_requests WHERE match_id = @matchId) < @matchLimit`
+      ).run({ matchId, reservedMicros, requestLimit: AI_REQUEST_LIMIT, budgetMicros: AI_BUDGET_MICROS, matchLimit: AI_MATCH_REQUEST_LIMIT }).changes === 1;
+    },
     seats,
     events,
     parsedEvents(matchId: string): Array<EventRow & { payload: Record<string, unknown> }> {
@@ -471,7 +508,7 @@ export function openStore(path: string) {
       result: "decided" | "draw" | "forfeit";
       winnerSeat: Seat | null;
       forfeitSeat?: Seat;
-      forfeitCause?: "invalid_action" | "model_error";
+      forfeitCause?: "invalid_action" | "model_error" | "budget_exhausted";
     }): EventRow {
       const write = db.transaction(() => {
         const stamp = now();
@@ -530,7 +567,7 @@ export function openStore(path: string) {
     },
     coachMatches(coachId: string): CoachMatch[] {
       return db.prepare(
-        `SELECT m.id, m.game_id AS gameId, m.mode, m.status, m.result,
+        `SELECT m.id, m.game_id AS gameId, m.mode, m.engine, m.status, m.result,
                 m.winner_seat AS winnerSeat, m.forfeit_seat AS forfeitSeat,
                 m.forfeit_cause AS forfeitCause, mine.seat AS mySeat,
                 CASE WHEN other.coach_id = @practiceCoachId THEN @practiceName ELSE opponent.display_name END AS opponentName,

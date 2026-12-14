@@ -92,6 +92,10 @@ export async function playTurn(input: {
     const result: Completion = match.mode === "practice" && seat === 1
       ? { content: JSON.stringify(choosePracticeAction(input.game.id, observation, legal)) }
       : await input.complete(messages);
+    if ("error" in result && result.category === "budget") {
+      await forfeit(input.store, input.matchId, seat, "budget_exhausted");
+      return "finished";
+    }
     if ("error" in result && result.category !== "invalid_reply") {
       provider += 1;
       if (provider >= 2) {
@@ -141,7 +145,7 @@ async function finishFromOutcome(store: ApplicationStore, matchId: string, outco
   await store.finishMatch({ matchId, result: "decided", winnerSeat: outcome.winner });
 }
 
-async function forfeit(store: ApplicationStore, matchId: string, seat: Seat, cause: "invalid_action" | "model_error") {
+async function forfeit(store: ApplicationStore, matchId: string, seat: Seat, cause: "invalid_action" | "model_error" | "budget_exhausted") {
   await store.finishMatch({
     matchId,
     result: "forfeit",
