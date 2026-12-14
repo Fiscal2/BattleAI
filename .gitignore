@@ -3,6 +3,13 @@ dist
 data
 public/client.js
 public/theme.js
+public/select.js
 .env
 test-results
 playwright-report
+.wrangler
+.dev.vars
+.dev.vars.*
+worker-build
+test-results-cloudflare/
+test-results-webkit/

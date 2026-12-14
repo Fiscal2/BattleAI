@@ -13,7 +13,7 @@ export type Completion =
   | { content: string }
   | { error: string; category?: "provider" | "invalid_reply" };
 
-export function modelEnv(source: NodeJS.ProcessEnv): ModelEnv | null {
+export function modelEnv(source: Record<string, string | undefined>): ModelEnv | null {
   const baseUrl = source.MODEL_BASE_URL?.replace(/\/$/, "");
   const apiKey = source.MODEL_API_KEY;
   const model = source.MODEL_NAME;

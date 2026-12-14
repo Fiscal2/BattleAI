@@ -3,7 +3,8 @@ import { fold } from "../rules/index.js";
 import type { GameId, GameModule, Outcome, Seat } from "../rules/types.js";
 import { parseAction } from "../model/parse.js";
 import type { ChatMessage, Completion } from "../model/client.js";
-import type { EventRow, Store } from "../store/db.js";
+import type { EventRow } from "../store/db.js";
+import type { ApplicationStore } from "../store/contract.js";
 import { choosePracticeAction } from "./practice.js";
 
 export type Completer = (messages: ChatMessage[]) => Promise<Completion>;
@@ -54,23 +55,23 @@ export function viewFor(
 }
 
 export async function playTurn(input: {
-  store: Store;
+  store: ApplicationStore;
   game: GameModule<unknown>;
   matchId: string;
   complete: Completer;
 }): Promise<"continue" | "finished"> {
-  const match = input.store.getMatch(input.matchId);
+  const match = await input.store.getMatch(input.matchId);
   if (!match || match.status !== "active" || match.first_seat === null) return "finished";
-  const parsed = input.store.parsedEvents(input.matchId);
+  const parsed = await input.store.parsedEvents(input.matchId);
   const state = fold(input.game, match.first_seat, parsed);
   const outcome = input.game.outcome(state);
   if (outcome !== "ongoing") {
-    finishFromOutcome(input.store, input.matchId, outcome);
+    await finishFromOutcome(input.store, input.matchId, outcome);
     return "finished";
   }
   const seat = input.game.turn(state) as Seat;
   const legal = input.game.legalActions(state, seat);
-  const seated = input.store.seats(input.matchId).find((row) => row.seat === seat);
+  const seated = (await input.store.seats(input.matchId)).find((row) => row.seat === seat);
   const snapshot = seated ? JSON.parse(seated.snapshot_json) : {};
   const observation = input.game.view(state, seat);
   const user = [
@@ -94,7 +95,7 @@ export async function playTurn(input: {
     if ("error" in result && result.category !== "invalid_reply") {
       provider += 1;
       if (provider >= 2) {
-        forfeit(input.store, input.matchId, seat, "model_error");
+        await forfeit(input.store, input.matchId, seat, "model_error");
         return "finished";
       }
       continue;
@@ -110,7 +111,7 @@ export async function playTurn(input: {
       invalid += 1;
       const reason = verdict === "ok" ? "Action is not in the legal list." : verdict;
       if (invalid >= 3) {
-        forfeit(input.store, input.matchId, seat, "invalid_action");
+        await forfeit(input.store, input.matchId, seat, "invalid_action");
         return "finished";
       }
       messages = [
@@ -120,28 +121,28 @@ export async function playTurn(input: {
       ];
       continue;
     }
-    input.store.appendEvent(input.matchId, "action", { seat, action });
+    await input.store.appendEvent(input.matchId, "action", { seat, action });
     const next = input.game.apply(state, action);
     const nextOutcome = input.game.outcome(next);
     if (nextOutcome !== "ongoing") {
-      finishFromOutcome(input.store, input.matchId, nextOutcome);
+      await finishFromOutcome(input.store, input.matchId, nextOutcome);
       return "finished";
     }
     return "continue";
   }
 }
 
-function finishFromOutcome(store: Store, matchId: string, outcome: Outcome) {
+async function finishFromOutcome(store: ApplicationStore, matchId: string, outcome: Outcome) {
   if (outcome === "ongoing") return;
   if (outcome === "draw") {
-    store.finishMatch({ matchId, result: "draw", winnerSeat: null });
+    await store.finishMatch({ matchId, result: "draw", winnerSeat: null });
     return;
   }
-  store.finishMatch({ matchId, result: "decided", winnerSeat: outcome.winner });
+  await store.finishMatch({ matchId, result: "decided", winnerSeat: outcome.winner });
 }
 
-function forfeit(store: Store, matchId: string, seat: Seat, cause: "invalid_action" | "model_error") {
-  store.finishMatch({
+async function forfeit(store: ApplicationStore, matchId: string, seat: Seat, cause: "invalid_action" | "model_error") {
+  await store.finishMatch({
     matchId,
     result: "forfeit",
     winnerSeat: otherSeat(seat),
@@ -151,36 +152,48 @@ function forfeit(store: Store, matchId: string, seat: Seat, cause: "invalid_acti
 }
 
 export function startLoops(input: {
-  store: Store;
+  store: ApplicationStore;
   gameFor: (id: GameId) => GameModule<unknown>;
   complete: Completer;
   configured: boolean;
   running: Map<string, Promise<void>>;
-  afterEvent?: (event: EventRow) => void;
-  onError?: (error: unknown) => void;
+  afterEvent?: (event: EventRow) => void | Promise<void>;
+  onError?: (error: unknown) => void | Promise<void>;
 }) {
   if (!input.configured) return;
-  for (const id of input.store.activeMatchIds()) ensureLoop({ ...input, matchId: id });
+  const start = (ids: string[]) => {
+    for (const id of ids) ensureLoop({ ...input, matchId: id });
+  };
+  const ids = input.store.activeMatchIds();
+  // Local callers can inspect the running map immediately after starting loops.
+  if (Array.isArray(ids)) return start(ids);
+  return ids.then(start).catch(async (error: unknown) => {
+    try {
+      await input.onError?.(error);
+    } catch {
+      // Diagnostics must not leave an unhandled rejection or prevent recovery.
+    }
+  });
 }
 
 export function ensureLoop(input: {
-  store: Store;
+  store: ApplicationStore;
   gameFor: (id: GameId) => GameModule<unknown>;
   complete: Completer;
   configured: boolean;
   running: Map<string, Promise<void>>;
   matchId: string;
-  afterEvent?: (event: EventRow) => void;
-  onError?: (error: unknown) => void;
+  afterEvent?: (event: EventRow) => void | Promise<void>;
+  onError?: (error: unknown) => void | Promise<void>;
 }) {
   if (!input.configured) return;
   if (input.running.has(input.matchId)) return;
   const task = Promise.resolve().then(async () => {
     try {
       while (true) {
-        const match = input.store.getMatch(input.matchId);
+        const match = await input.store.getMatch(input.matchId);
         if (!match || match.status !== "active") return;
-        const before = input.store.events(input.matchId).at(-1)?.seq ?? 0;
+        const before = (await input.store.events(input.matchId)).at(-1)?.seq ?? 0;
         const status = await playTurn({
           store: input.store,
           game: input.gameFor(match.game_id),
@@ -188,8 +201,8 @@ export function ensureLoop(input: {
           complete: input.complete,
         });
         if (input.afterEvent) {
-          for (const event of input.store.events(input.matchId)) {
-            if (event.seq > before) input.afterEvent(event);
+          for (const event of await input.store.events(input.matchId)) {
+            if (event.seq > before) await input.afterEvent(event);
           }
         }
         if (status === "finished") return;

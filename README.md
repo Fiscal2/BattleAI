@@ -19,6 +19,10 @@ Open http://127.0.0.1:3000. Register two coaches in two browsers, save an agent 
 
 The app is one process and one SQLite file. Node.js 24 is the intended runtime.
 
+## Private hosted demo
+
+The Cloudflare build uses Workers, D1 and Durable Objects on the Free plan, with a shared access-password gate. Both agents use explicitly labeled deterministic strategies; no paid model calls are made. It preserves the UI and coaching workflows but does not interpret saved instructions. Run `npm run dev:cloudflare` for the real local Cloudflare runtime. See [deployment, access, validation and shutdown instructions](DEPLOYMENT.md).
+
 ## Appearance
 
 The site follows your device's light/dark setting until you use the theme button in the header. It shows **Light mode** with a sun when the page is dark and **Dark mode** with a moon when the page is light; the label names the mode it will switch to. Phones show the matching icon with an accessible action label. Your choice is saved in this browser and synchronized across open tabs. If browser storage is blocked, the toggle still works for the current page. Without JavaScript, the site retains its dark theme and hides the inactive toggle.

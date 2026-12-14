@@ -3,7 +3,7 @@ import type { CoachMatch } from "../store/db.js";
 import { gameGraphic } from "./graphics.js";
 import { escapeHtml } from "./page.js";
 
-export function matchesBody(rows: CoachMatch[], labels: Record<GameId, string>): string {
+export function matchesBody(rows: CoachMatch[], labels: Record<GameId, string>, demoMode = false): string {
   const groups: Array<{ status: CoachMatch["status"]; title: string; empty: string }> = [
     { status: "active", title: "Active matches", empty: "No matches in progress. Invite a coach to a waiting match or create a new match below." },
     { status: "waiting", title: "Waiting for opponent", empty: "No open invitations. Choose a game below to create a match and invite a coach." },
@@ -29,8 +29,8 @@ export function matchesBody(rows: CoachMatch[], labels: Record<GameId, string>):
         <fieldset class="game-picker"><legend class="section-title">Choose your arena</legend>
           ${(Object.keys(labels) as GameId[]).map((gameId, index) => `<label class="game-option"><input type="radio" name="gameId" value="${escapeHtml(gameId)}"${index === 0 ? " checked" : ""}><span class="game-choice">${gameGraphic(gameId)}<span class="game-name">${escapeHtml(labels[gameId])}</span><span class="game-description">${gameId === "fleet" ? "Hidden fleets · 10 × 10" : gameId === "checkers" ? "English draughts · 8 × 8" : gameId === "four" ? "Gravity · 7 × 6" : "Three in a line · 3 × 3"}</span><span class="choice-indicator" aria-hidden="true"></span></span></label>`).join("")}
         </fieldset>
-        <fieldset class="match-mode"><legend class="section-title">Choose your opponent</legend><label><input type="radio" name="mode" value="ranked" checked> Another coach <span class="body">Create an invitation. Finished matches count in Rankings.</span></label><label><input type="radio" name="mode" value="practice"> Practice opponent <span class="body">Start immediately against a built-in baseline opponent. Practice stays out of Rankings.</span></label></fieldset>
-        <div class="form-footer"><p class="body">Your agent uses the configured model in either mode. Practice requires no second coach.</p><button class="pill pill-primary" type="submit">Create match <span aria-hidden="true">→</span></button></div>
+        <fieldset class="match-mode"><legend class="section-title">Choose your opponent</legend><label><input type="radio" name="mode" value="ranked" checked> Another coach <span class="body">Create an invitation. ${demoMode ? "Finished matches count in simulated Rankings." : "Finished matches count in Rankings."}</span></label><label><input type="radio" name="mode" value="practice"> Practice opponent <span class="body">Start immediately against a built-in baseline opponent. Practice stays out of Rankings.</span></label></fieldset>
+        <div class="form-footer"><p class="body">${demoMode ? "Both seats use deterministic baseline moves, ignoring persona, playbook, and context. No AI calls. Practice requires no second coach." : "Your agent uses the configured model in either mode. Practice requires no second coach."}</p><button class="pill pill-primary" type="submit">Create match <span aria-hidden="true">→</span></button></div>
       </form>
     </section>`;
 }

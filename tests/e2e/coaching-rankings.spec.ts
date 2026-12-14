@@ -1,3 +1,4 @@
+import { chooseOption } from "./select-helpers.js";
 import { expect, test } from "@playwright/test";
 const base = "http://127.0.0.1:3108";
 
@@ -48,12 +49,12 @@ test("public rankings count results, retain ties across pages, filter and explai
   await expect(rows.first().locator("td").first()).toHaveText("1");
   await expect(rows.last()).toContainText("League Bench");
   await expect(rows.last().locator("td")).toHaveText(["55", "0", "54", "0", "54", "0.0%", "2"]);
-  await page.getByLabel("Game", { exact: true }).selectOption("four");
+  await chooseOption(page, "Game", "Four in a Row");
   await page.getByRole("button", { name: "Apply filter" }).click();
   await expect(page).toHaveURL(/game=four$/);
   await expect(rows).toHaveCount(2);
   await expect(rows.first().locator("td")).toHaveText(["1", "0", "0", "1", "1", "0.0%", "0"]);
-  await page.getByLabel("Game", { exact: true }).selectOption("checkers");
+  await chooseOption(page, "Game", "Checkers");
   await page.getByRole("button", { name: "Apply filter" }).click();
   await expect(page.getByRole("heading", { name: "No finished matches yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Create a coach" })).toBeVisible();
@@ -66,17 +67,43 @@ test("signed-in phone navigation, table scrolling and Agent help remain usable",
   await context.addCookies([{ name: "session", value: sessions[0], url: base }]);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const width of [1440, 375]) {
+  for (const width of [1440, 375, 320, 305]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 812 });
     await page.goto("/agent");
     await expect(page.locator(".who")).toHaveJSProperty("tagName", "SPAN");
+    await page.evaluate(() => document.fonts.ready);
+    if (width <= 320) {
+      const theme = (await page.locator("#theme-toggle").boundingBox())!;
+      const logout = (await page.getByRole("button", { name: "Log out", exact: true }).boundingBox())!;
+      expect(Math.abs(theme.y - logout.y)).toBeLessThanOrEqual(1);
+    }
     await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Rankings" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: info.outputPath(`agent-${width}.png`), fullPage: true });
     await page.getByRole("link", { name: "Rankings", exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: info.outputPath(`rankings-${width}.png`) });
-    await page.getByLabel("Game", { exact: true }).selectOption("four");
+    const game = page.getByRole("combobox", { name: "Game", exact: true });
+    const chevron = page.locator(".ranking-filter .select-chevron");
+    for (const value of ["All games", "Tic-tac-toe", "Four in a Row", "Checkers", "Fleet"]) {
+      await chooseOption(page, "Game", value);
+      const control = (await game.boundingBox())!;
+      const icon = (await chevron.boundingBox())!;
+      expect(control.x + control.width - icon.x - icon.width).toBeGreaterThanOrEqual(12);
+      const textEnd = await game.evaluate((node: HTMLElement) => {
+        const style = getComputedStyle(node);
+        const context = document.createElement("canvas").getContext("2d")!;
+        context.font = style.font;
+        return node.getBoundingClientRect().left + parseFloat(style.paddingLeft) + context.measureText(node.textContent ?? "").width;
+      });
+      expect(icon.x - textEnd).toBeGreaterThanOrEqual(8);
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id,
+        { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 })).toBe("ranking-game-trigger");
+    }
+    await game.focus();
+    await expect(game).toBeFocused();
+    await expect(game).toHaveAccessibleName("Game");
+    await chooseOption(page, "Game", "Four in a Row");
     await page.getByRole("button", { name: "Apply filter" }).click();
     await expect(page.locator(".ranking-you")).toBeVisible();
     if (width === 375) {
