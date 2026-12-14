@@ -118,6 +118,7 @@ form { margin: 0; }
 .brand-name { display: inline-flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--strong); }
 .brand-mark { width: 24px; height: 24px; }
 .nav-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 24px; align-items: center; min-width: 0; }
+.nav-controls { display: inline-flex; align-items: center; gap: inherit; flex-shrink: 0; }
 .who { color: var(--muted); font-size: 13px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ghost-link { color: var(--muted); font-size: 14px; padding: 10px 0; }
 .ghost-link:hover, .ghost-link.current { color: var(--strong); }

@@ -66,11 +66,12 @@ test("signed-in phone navigation, table scrolling and Agent help remain usable",
   await context.addCookies([{ name: "session", value: sessions[0], url: base }]);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const width of [1440, 375, 320]) {
+  for (const width of [1440, 375, 320, 305]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 812 });
     await page.goto("/agent");
     await expect(page.locator(".who")).toHaveJSProperty("tagName", "SPAN");
-    if (width === 320) {
+    await page.evaluate(() => document.fonts.ready);
+    if (width <= 320) {
       const theme = (await page.locator("#theme-toggle").boundingBox())!;
       const logout = (await page.getByRole("button", { name: "Log out", exact: true }).boundingBox())!;
       expect(Math.abs(theme.y - logout.y)).toBeLessThanOrEqual(1);
