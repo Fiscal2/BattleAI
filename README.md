@@ -21,7 +21,7 @@ The app is one process and one SQLite file. Node.js 24 is the intended runtime.
 
 ## Private hosted demo
 
-The Cloudflare build uses Workers, D1 and Durable Objects on the Free plan, with a shared access-password gate. Both agents use explicitly labeled deterministic strategies; no paid model calls are made. It preserves the UI and coaching workflows but does not interpret saved instructions. Run `npm run dev:cloudflare` for the real local Cloudflare runtime. See [deployment, access, validation and shutdown instructions](DEPLOYMENT.md).
+The Cloudflare build uses Workers, D1 and Durable Objects on the Free plan, with a shared access-password gate. Demo matches use labeled deterministic strategies and make no AI calls. Optional AI practice uses Gemini 3.8 Flash through OpenRouter for the coach’s agent, with a fixed baseline opponent and a shared $5 lifetime allowance. AI practice uses saved instructions and stays out of Rankings. Run `npm run dev:cloudflare` for the real local Cloudflare runtime. See [deployment, access, validation and shutdown instructions](DEPLOYMENT.md).
 
 ## Appearance
 

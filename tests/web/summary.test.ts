@@ -4,6 +4,17 @@ import type { ShownEvent } from "../../src/web/types.ts";
 import { DocumentFixture } from "./dom.ts";
 const action = (seq: number, seat: number, consequence?: ShownEvent["consequence"], value: unknown = { path: [9, 13] }): ShownEvent => ({ seq, type: "action", payload: { seat, action: value }, consequence });
 describe("factual final summary", () => {
+  it("renders the persisted budget reason in the final summary", () => {
+    const fixture = new DocumentFixture();
+    fixture.mount("#match-summary", "section");
+    const content = fixture.mount("#summary-content", "div");
+    renderSummary(fixture.asDocument(), "tictactoe", [], {
+      result: "forfeit", winnerSeat: 1, forfeitSeat: 0, forfeitCause: "budget_exhausted",
+    }, { "0": "Ada", "1": "Practice opponent" });
+    expect(content.textContent).toContain("Ada forfeited because the AI budget or request limit was reached.");
+    expect(content.textContent).not.toMatch(/model errors|provider errors/);
+  });
+
   it("counts recorded Checkers moves, captures and promotions by the acting seat, excluding non-actions", () => {
     const events = [action(3, 1, { captured: 2, promoted: true }), action(4, 0, { captured: 0, promoted: false }), { seq: 5, type: "result", payload: { winnerSeat: 1 } }];
     expect(summaryTotals("checkers", events)).toMatchObject([{ seat: 0, moves: 1, captures: 0, promotions: 0 }, { seat: 1, moves: 1, captures: 2, promotions: 1 }]);

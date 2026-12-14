@@ -3,7 +3,9 @@ import { createFetchRouter } from "./router.js";
 import { createHash } from "node:crypto";
 import { createApp } from "../http/app.js";
 import { openD1Store } from "../store/d1.js";
+import { AI_MATCH_START_MICROS } from "../store/contract.js";
 import { demoCompleter } from "../match/demo.js";
+import { checkOpenRouterKey, OPENROUTER_MODEL_LABEL } from "../model/openrouter.js";
 import { eventStream } from "./events.js";
 
 const MATCH_EVENTS = /^\/matches\/([0-9a-f-]{36})\/events$/;
@@ -13,7 +15,7 @@ function identity(value: string): string {
 }
 
 export async function serveApplication(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
-    // This entry point never accepts model settings or calls a model provider.
+    // Default matches remain deterministic; AI practice is an explicit server-configured opt-in.
     if (env.DEMO_MODE !== "true") return new Response("Demo deployment configuration is invalid.", { status: 503 });
     const url = new URL(request.url);
     try {
@@ -54,6 +56,10 @@ export async function serveApplication(request: Request, env: Env, ctx: Pick<Exe
       const transport = createFetchRouter();
       createApp({
         store, env: {}, complete: demoCompleter, demoMode: true, logging: false,
+        aiPractice: env.OPENROUTER_API_KEY?.trim() ? { model: OPENROUTER_MODEL_LABEL, check: async () => {
+          if (!await store.hasAIAllowance(AI_MATCH_START_MICROS)) return "AI practice budget or request limit reached.";
+          return checkOpenRouterKey(env.OPENROUTER_API_KEY, fetch, AI_MATCH_START_MICROS);
+        } } : undefined,
         secureCookies: url.protocol === "https:", recoverOnStartup: false,
         passwords: { hash: password => auth.hash(password), verify: (hash, password) => auth.verify(hash, password) },
         startMatch: id => env.MATCHES.getByName(id).start(id),

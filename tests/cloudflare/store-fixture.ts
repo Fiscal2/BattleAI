@@ -1,9 +1,10 @@
 import Database from "better-sqlite3";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { openD1Store, type D1Binding, type D1Result, type D1Statement } from "../../src/store/d1.ts";
 
-const migration = readFileSync(new URL("../../migrations/0001_initial.sql", import.meta.url), "utf8");
+const migrations = new URL("../../migrations/", import.meta.url);
+const migration = readdirSync(migrations).filter(name => name.endsWith(".sql")).sort().map(name => readFileSync(new URL(name, migrations), "utf8")).join("\n");
 
 /** SQL facade only: use STORE_MINIFLARE_MODULE to run the same suite on installed local D1. */
 export async function storeFixture() {
@@ -23,7 +24,7 @@ export async function storeFixture() {
     } }] });
     const database = await mf.getD1Database("DB");
     // Each migration statement ends before the next CREATE; trigger bodies stay intact.
-    await database.batch(migration.split(/;(?=\s*(?:--[^\n]*\n\s*)*(?:CREATE|$))/).filter(s => s.trim()).map((sql: string) => database.prepare(sql)));
+    await database.batch(migration.split(/;(?=\s*(?:--[^\n]*\n\s*)*(?:CREATE|ALTER|$))/).filter(s => s.trim()).map((sql: string) => database.prepare(sql)));
     binding = database.withSession("first-primary");
     execute = async sql => { await database.prepare(sql).all(); };
     close = () => mf.dispose();

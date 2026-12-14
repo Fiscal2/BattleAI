@@ -67,7 +67,7 @@ let fail!: () => void, release!: () => void;
 const failureGate = new Promise<void>(resolve => { fail = resolve; });
 const recoveryGate = new Promise<void>(resolve => { release = resolve; });
 const coachingCoaches = new Set<string>();
-const app = createApp({ store, hub, env: { MODEL_BASE_URL: "http://not-contacted", MODEL_API_KEY: "fixture", MODEL_NAME: "scripted-fixture" }, complete: async messages => {
+const app = createApp({ store, hub, aiPractice: { model: "Gemini 3.8 Flash", check: async () => null }, env: { MODEL_BASE_URL: "http://not-contacted", MODEL_API_KEY: "fixture", MODEL_NAME: "scripted-fixture" }, complete: async messages => {
   const prompt = messages.find(message => message.role === "user")!.content;
   const snapshot = JSON.parse(/^coaching: (.*)$/m.exec(prompt)![1]);
   const owner = store.db.prepare("SELECT coach_id FROM agent_versions WHERE id = ?").get(snapshot.versionId ?? null) as { coach_id: string } | undefined;

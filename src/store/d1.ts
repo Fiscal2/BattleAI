@@ -2,7 +2,7 @@ import type {
   AgentRow, AgentVersion, AgentVersionResults, Coach, CoachMatch, EventRow,
   MatchRow, RankingRow, Snapshot,
 } from "./db.js";
-import { PRACTICE_COACH_ID, PRACTICE_NAME, type ApplicationStore } from "./contract.js";
+import { AI_BUDGET_MICROS, AI_MATCH_REQUEST_LIMIT, AI_REQUEST_LIMIT, PRACTICE_COACH_ID, PRACTICE_NAME, type ApplicationStore } from "./contract.js";
 
 /** Structural subset shared by D1Database and D1DatabaseSession; no Node runtime imports. */
 export interface D1Result<T = unknown> {
@@ -29,7 +29,8 @@ const practiceId = `'${PRACTICE_COACH_ID}'`;
 const practiceName = `'${PRACTICE_NAME}'`;
 const opponentName = `CASE WHEN other.coach_id = ${practiceId} THEN ${practiceName} ELSE opponent.display_name END`;
 const resultLine = `
-  (CASE WHEN m.mode = 'practice' THEN 'Practice: ' ELSE '' END) || m.game_id || ', ' ||
+  (CASE WHEN m.mode = 'practice' THEN CASE WHEN m.engine = 'demo' THEN 'Demo practice: ' ELSE 'AI practice: ' END
+    WHEN m.engine = 'demo' THEN 'Demo: ' ELSE '' END) || m.game_id || ', ' ||
   COALESCE(${opponentName}, 'opponent') || ', ' ||
   CASE WHEN m.result = 'draw' THEN 'draw' WHEN m.winner_seat = mine.seat THEN 'win' ELSE 'loss' END ||
   CASE WHEN m.result <> 'draw' AND (m.winner_seat IS NULL OR m.winner_seat <> mine.seat)
@@ -167,7 +168,7 @@ export function openD1Store(db: D1Binding): AsyncStore {
       ]);
       return results[2].results.length > 0;
     },
-    async createPracticeMatch(coachId, gameId) {
+    async createPracticeMatch(coachId, gameId, engine = "demo") {
       const id = crypto.randomUUID();
       const stamp = now();
       const bot: Snapshot = {
@@ -176,10 +177,10 @@ export function openD1Store(db: D1Binding): AsyncStore {
         context: "Practice only; no model or coach configuration.", results: [],
       };
       const results = await db.batch([
-        statement(`INSERT INTO matches (id, game_id, mode, status, first_seat, created_at, started_at)
-          SELECT ?1, ?2, 'practice', 'active', ?3, ?4, ?4
+        statement(`INSERT INTO matches (id, game_id, engine, mode, status, first_seat, created_at, started_at)
+          SELECT ?1, ?2, ?6, 'practice', 'active', ?3, ?4, ?4
           WHERE ?5 <> ${practiceId} AND EXISTS (SELECT 1 FROM coaches c JOIN agents a ON a.coach_id = c.id WHERE c.id = ?5)`,
-          id, gameId, crypto.getRandomValues(new Uint8Array(1))[0] % 2, stamp, coachId),
+          id, gameId, crypto.getRandomValues(new Uint8Array(1))[0] % 2, stamp, coachId, engine),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json)
           SELECT ?1, 0, ?2, ${snapshotSql("?2")} WHERE EXISTS (SELECT 1 FROM matches WHERE id = ?1)`, id, coachId),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json)
@@ -194,11 +195,11 @@ export function openD1Store(db: D1Binding): AsyncStore {
       if (!match) throw new Error("Coach not found.");
       return match;
     },
-    async createMatch(coachId, gameId) {
+    async createMatch(coachId, gameId, engine = "demo") {
       const id = crypto.randomUUID();
       const stamp = now();
       const results = await db.batch([
-        statement(`INSERT INTO matches (id, game_id, status, created_at) VALUES (?, ?, 'waiting', ?)`, id, gameId, stamp),
+        statement(`INSERT INTO matches (id, game_id, engine, status, created_at) VALUES (?, ?, ?, 'waiting', ?)`, id, gameId, engine, stamp),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json) VALUES (?, 0, ?, '{}')`, id, coachId),
         statement(`INSERT INTO events (match_id, seq, type, payload_json, created_at)
           VALUES (?1, 1, 'seated', json_object('seat', 0, 'displayName', COALESCE((SELECT display_name FROM coaches WHERE id = ?2), '')), ?3)`,
@@ -208,6 +209,22 @@ export function openD1Store(db: D1Binding): AsyncStore {
       return results[3].results[0] as MatchRow;
     },
     getMatch,
+    async hasAIAllowance(reservedMicros) {
+      if (!Number.isSafeInteger(reservedMicros) || reservedMicros <= 0 || reservedMicros > AI_BUDGET_MICROS) return false;
+      const row = await first<{ available: number }>(`SELECT COUNT(*) < ? AND COALESCE(SUM(reserved_micros), 0) + ? <= ? AS available
+        FROM ai_requests`, AI_REQUEST_LIMIT, reservedMicros, AI_BUDGET_MICROS);
+      return row?.available === 1;
+    },
+    async reserveAIRequest(matchId, reservedMicros) {
+      if (!Number.isSafeInteger(reservedMicros) || reservedMicros <= 0 || reservedMicros > AI_BUDGET_MICROS) return false;
+      const result = await statement(`INSERT INTO ai_requests (match_id, reserved_micros)
+        SELECT ?1, ?2
+        WHERE EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND status = 'active' AND mode = 'practice' AND engine = 'ai')
+          AND (SELECT COUNT(*) < ?3 AND COALESCE(SUM(reserved_micros), 0) + ?2 <= ?4 FROM ai_requests)
+          AND (SELECT COUNT(*) FROM ai_requests WHERE match_id = ?1) < ?5`,
+        matchId, reservedMicros, AI_REQUEST_LIMIT, AI_BUDGET_MICROS, AI_MATCH_REQUEST_LIMIT).all();
+      return result.meta.changes === 1;
+    },
     async seats(matchId) {
       return all("SELECT * FROM seats WHERE match_id = ? ORDER BY seat", matchId);
     },
@@ -287,7 +304,7 @@ export function openD1Store(db: D1Binding): AsyncStore {
       return { rows: results[0].results as RankingRow[], total: (results[1].results[0] as { total: number }).total };
     },
     async coachMatches(coachId) {
-      return all<CoachMatch>(`SELECT m.id, m.game_id AS gameId, m.mode, m.status, m.result,
+      return all<CoachMatch>(`SELECT m.id, m.game_id AS gameId, m.mode, m.engine, m.status, m.result,
         m.winner_seat AS winnerSeat, m.forfeit_seat AS forfeitSeat, m.forfeit_cause AS forfeitCause,
         mine.seat AS mySeat, ${opponentName} AS opponentName,
         m.created_at AS createdAt, m.started_at AS startedAt, m.ended_at AS endedAt

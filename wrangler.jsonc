@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "battleai-demo",
+  "name": "battleai",
   "main": "src/cloudflare/worker.ts",
   "compatibility_date": "2026-12-13",
   "compatibility_flags": ["nodejs_compat"],

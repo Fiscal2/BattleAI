@@ -67,6 +67,7 @@ export function createApp(input: {
   hub?: Hub;
   passwords?: { hash(password: string): Promise<string>; verify(hash: string, password: string): Promise<boolean> };
   demoMode?: boolean;
+  aiPractice?: { model: string; check: () => Promise<string | null> };
   startMatch?: (id: string) => Promise<void>;
   secureCookies?: boolean;
   recoverOnStartup?: boolean;
@@ -90,7 +91,8 @@ export function createApp(input: {
     for (const listener of runnerListeners.get(id) ?? []) listener(state);
   };
   const loop = async (matchId: string) => {
-    if (!configured() || running.has(matchId) || (await input.store.getMatch(matchId))?.status !== "active") return;
+    const match = await input.store.getMatch(matchId);
+    if (!configured() || running.has(matchId) || match?.status !== "active") return;
     stopped.delete(matchId);
     if (input.startMatch) {
       await input.startMatch(matchId);
@@ -99,7 +101,7 @@ export function createApp(input: {
     ensureLoop({
       store: input.store,
       gameFor: (id) => gameById(id)!,
-      complete: input.demoMode ? demoCompleter : input.complete,
+      complete: match.engine === "demo" ? demoCompleter : input.complete,
       configured: configured(),
       running,
       matchId,
@@ -143,7 +145,13 @@ export function createApp(input: {
 
   app.addHook("onSend", async (_request, reply, payload) => {
     if (input.demoMode && typeof payload === "string" && String(reply.getHeader("content-type")).startsWith("text/html")) {
-      return payload.replace('<main id="main" class="container" tabindex="-1">', '<main id="main" class="container" tabindex="-1"><aside class="demo-notice" aria-label="Demo mode"><p><strong>Demo mode · Simulated matches and rankings.</strong> Deterministic baseline moves ignore persona, playbook, and context. No AI calls are made.</p></aside>');
+      const aiMatch = payload.includes('data-match-engine="ai"');
+      const notice = aiMatch
+        ? '<strong>AI practice.</strong> Your agent uses its saved instructions with Gemini 3.8 Flash. The practice opponent uses fixed rules. This match is unranked.'
+        : input.aiPractice
+          ? '<strong>Demo and AI practice.</strong> Demo matches and rankings use fixed strategies. Choose AI practice to try your saved instructions with Gemini 3.8 Flash.'
+          : '<strong>Demo mode · Simulated matches and rankings.</strong> Deterministic baseline moves ignore persona, playbook, and context. No AI calls are made.';
+      return payload.replace('<main id="main" class="container" tabindex="-1">', `<main id="main" class="container" tabindex="-1"><aside class="demo-notice" aria-label="Play mode"><p>${notice}</p></aside>`);
     }
     return payload;
   });
@@ -373,7 +381,7 @@ export function createApp(input: {
     const coach = await requireCoach(request, reply);
     if (!coach) return;
     reply.header("cache-control", "private, no-store").header("vary", "Cookie").type("text/html").send(page({
-      title: "Matches", coachName: coach.display_name, body: matchesBody(await input.store.coachMatches(coach.id), labels, input.demoMode),
+      title: "Matches", coachName: coach.display_name, body: matchesBody(await input.store.coachMatches(coach.id), labels, input.demoMode, input.aiPractice?.model),
     }));
   });
 
@@ -383,14 +391,19 @@ export function createApp(input: {
     const gameId = (request.body as { gameId?: string }).gameId ?? "";
     if (!isGameId(gameId)) return reply.code(400).send("Unknown game.");
     const mode = (request.body as { mode?: unknown }).mode ?? "ranked";
-    if (mode !== "ranked" && mode !== "practice") return reply.code(400).send("Unknown match mode.");
-    if (mode === "practice") {
+    if (mode !== "ranked" && mode !== "practice" && mode !== "ai-practice") return reply.code(400).send("Unknown match mode.");
+    const engine = input.demoMode && mode !== "ai-practice" ? "demo" : "ai";
+    if (mode === "ai-practice") {
+      const error = input.aiPractice ? await input.aiPractice.check() : "AI practice is not configured.";
+      if (error) return reply.code(409).type("text/html").send(page({ title: "AI practice unavailable", coachName: coach.display_name, body: `<h1 class="page-title">AI practice unavailable</h1><p class="body">${escapeHtml(error)} Demo matches are still available.</p><a class="pill pill-ghost" href="/matches#create-match">Back to matches</a>` }));
+    }
+    if (mode === "practice" || mode === "ai-practice") {
       if (!configured()) return reply.code(409).type("text/html").send(page({ title: "Practice unavailable", coachName: coach.display_name, body: '<h1 class="page-title">Practice unavailable</h1><p class="body">The model is not configured. Your agent needs a model to use its coaching instructions; the practice opponent runs locally.</p><a class="pill pill-ghost" href="/matches#create-match">Back to matches</a>' }));
-      const match = await input.store.createPracticeMatch(coach.id, gameId);
+      const match = await input.store.createPracticeMatch(coach.id, gameId, engine);
       await loop(match.id);
       return reply.redirect(`/matches/${match.id}`, 303);
     }
-    const match = await input.store.createMatch(coach.id, gameId);
+    const match = await input.store.createMatch(coach.id, gameId, engine);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
 
@@ -404,11 +417,15 @@ export function createApp(input: {
     if (source.status !== "finished") return reply.code(409).send("Finish this match before creating a rematch.");
     if (source.mode === "practice") {
       if (!configured()) return reply.code(409).send("The model is not configured.");
-      const match = await input.store.createPracticeMatch(coach.id, source.game_id);
+      if (input.demoMode && source.engine === "ai") {
+        const error = input.aiPractice ? await input.aiPractice.check() : "AI practice is not configured.";
+        if (error) return reply.code(409).send(`${error} Demo matches are still available.`);
+      }
+      const match = await input.store.createPracticeMatch(coach.id, source.game_id, source.engine);
       await loop(match.id);
       return reply.redirect(`/matches/${match.id}`, 303);
     }
-    const match = await input.store.createMatch(coach.id, source.game_id);
+    const match = await input.store.createMatch(coach.id, source.game_id, source.engine);
     return reply.redirect(`/matches/${match.id}`, 303);
   });
 
@@ -450,7 +467,7 @@ export function createApp(input: {
     const notes = coachingNotes(gameById(match.game_id)!, match.first_seat, await input.store.parsedEvents(id), seat.seat);
     reply.header("cache-control", "private, no-store").header("vary", "Cookie");
     return reply.type("text/html").send(page({ title: "Coaching notes", coachName: coach.display_name,
-      body: coachingBody(id, labels[match.game_id], notes, match.mode === "practice") }));
+      body: `<div data-match-engine="${match.engine}">${coachingBody(id, labels[match.game_id], notes, match.mode === "practice")}</div>` }));
   });
 
   app.get("/matches/:id/position", async (request, reply) => {
@@ -624,7 +641,7 @@ async function matchPage(store: ApplicationStore, id: string, coach: Coach | und
     title: labels[match.game_id],
     coachName: coach?.display_name,
     authNext: match.status === "waiting" ? path : undefined,
-    body: `<div class="match-page first-seat-${match.first_seat ?? 0}"><div class="match-toolbar"><a class="back-link" href="${coach ? "/matches" : `/login?next=${next}`}">← ${coach ? "Matches" : "Log in"}</a><div class="match-meta"><span class="game-badge">${gameGraphic(match.game_id)}${labels[match.game_id]}</span>${match.mode === "practice" ? '<span class="count-badge">Practice · Unranked</span>' : ""}<span class="view-label">${viewer === "spectator" ? "Spectator view" : "Your seat"}</span></div></div>
+    body: `<div class="match-page first-seat-${match.first_seat ?? 0}" data-match-engine="${match.engine}"><div class="match-toolbar"><a class="back-link" href="${coach ? "/matches" : `/login?next=${next}`}">← ${coach ? "Matches" : "Log in"}</a><div class="match-meta"><span class="game-badge">${gameGraphic(match.game_id)}${labels[match.game_id]}</span>${match.mode === "practice" ? `<span class="count-badge">${match.engine === "ai" ? "AI practice" : "Practice"} · Unranked</span>` : ""}<span class="view-label">${viewer === "spectator" ? "Spectator view" : "Your seat"}</span></div></div>
       <div class="status-row"><h1 class="page-title match-title">${heading}</h1><p class="status-pill" role="status">${dot}<span id="match-status">${match.status === "finished" ? "Finished" : match.status === "waiting" ? "Waiting for opponent" : "In progress"}</span></p></div>
       ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
       ${waiting}
@@ -632,8 +649,8 @@ async function matchPage(store: ApplicationStore, id: string, coach: Coach | und
       <div class="arena-layout"><section class="board-frame" aria-label="Game position"><div class="arena-header"><h2 class="section-title">The board</h2><span class="board-game-name">${labels[match.game_id]}</span></div><div class="participant-rail">${participants}</div>${replayControls(boot.seq)}<div id="board" class="board-stage"></div><div class="arena-footer"><span class="latest-key"><span aria-hidden="true"></span>Latest move</span><span>${match.game_id === "fleet" && viewer === "spectator" ? "Both fleets visible" : "Server-validated moves"}</span></div></section>
         <section class="activity-panel" aria-labelledby="activity-title"><div class="activity-header"><div class="section-heading"><h2 id="activity-title" class="section-title">Agent activity</h2><span id="event-count" class="count-badge">${events.length}</span></div><p id="connection-status" class="connection-status" role="status">${match.status === "finished" ? "Match complete" : "Connecting…"}</p></div><a class="mobile-board-link" href="#replay-controls">View board ↑</a><ol id="events" class="events" tabindex="0" aria-label="Agent action history"></ol></section></div>
       <section id="match-summary" class="panel match-summary" aria-labelledby="summary-heading" hidden><h2 id="summary-heading" class="section-title">Final match summary</h2><div id="summary-content"></div>
-        ${mine ? `<div class="post-match-actions"><a class="pill pill-ghost" href="${path}/coaching">Coaching notes</a><a class="pill pill-ghost" href="/agent">Edit agent</a><form method="post" action="${path}/rematch"><button class="pill pill-primary" type="submit">Create rematch</button></form><p class="body">${match.mode === "practice" ? "A rematch starts a new practice match using your current saved agent." : `A rematch creates a new invitation for ${escapeHtml(labels[match.game_id])}. Share it with your opponent; they choose whether to join.`}</p></div>` : ""}</section>
-      <section class="coaching-section"><div class="section-heading"><h2 class="section-title">Behind the moves</h2><span class="snapshot-tag">${demoMode ? "Saved instructions · Ignored in demo mode" : match.status === "waiting" ? "Copied when play begins" : "Instructions at match start"}</span></div><div class="snapshots">${snapshots}</div></section></div>
+        ${mine ? `<div class="post-match-actions"><a class="pill pill-ghost" href="${path}/coaching">Coaching notes</a><a class="pill pill-ghost" href="/agent">Edit agent</a><form method="post" action="${path}/rematch"><button class="pill pill-primary" type="submit">Create rematch</button></form><p class="body">${match.mode === "practice" ? (match.engine === "ai" ? "A rematch starts another AI practice match using your current saved agent and the shared AI allowance." : "A rematch starts another demo practice match. Saved instructions do not affect its moves.") : `A rematch creates a new invitation for ${escapeHtml(labels[match.game_id])}. Share it with your opponent; they choose whether to join.`}</p></div>` : ""}</section>
+      <section class="coaching-section"><div class="section-heading"><h2 class="section-title">Behind the moves</h2><span class="snapshot-tag">${match.engine === "demo" ? "Saved instructions · Ignored in demo mode" : match.status === "waiting" ? "Copied when play begins" : "Instructions at match start"}</span></div><div class="snapshots">${snapshots}</div></section></div>
       <script id="boot" type="application/json">${JSON.stringify(boot).replaceAll("<", "\\u003c")}</script>
       <script>window.__events = ${JSON.stringify(events).replaceAll("<", "\\u003c")};</script>
       <script type="module" src="/client.js"></script>`,

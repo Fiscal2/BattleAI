@@ -157,6 +157,15 @@ describe("coachingNotes", () => {
     expect(JSON.stringify(coachingNotes(games.four, 0, [result(privateCause)], 0))).not.toContain(privateCause);
   });
 
+  it.each([0, 1] as const)("explains budget forfeits without blaming the model or coaching for participant %s", seat => {
+    const [note] = coachingNotes(games.tictactoe, 0, [result("budget_exhausted", 0)], seat);
+    expect(note.evidence).toContain(seat === 0 ? "Your agent forfeited" : "The opponent forfeited");
+    expect(note.evidence).toContain("AI budget or request limit was reached");
+    expect(note.suggestion).toContain("Demo matches remain available");
+    expect(note.suggestion).toContain("does not establish a coaching or tactical failure");
+    expect(JSON.stringify(note)).not.toMatch(/provider errors|provider availability|Check provider/);
+  });
+
   it.each([0, 1] as const)("bases Fleet follow-up suggestions on own shots for first seat %s", firstSeat => {
     const own = firstSeat;
     const events = history(games.fleet, [placement(), placement(),

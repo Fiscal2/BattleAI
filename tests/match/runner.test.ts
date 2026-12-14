@@ -3,6 +3,9 @@ import { ensureLoop, playTurn, startLoops } from "../../src/match/runner.ts";
 import { games } from "../../src/rules/index.ts";
 import { openStore } from "../../src/store/db.ts";
 import type { ChatMessage, Completion } from "../../src/model/client.ts";
+import { coachingNotes } from "../../src/match/coaching.ts";
+import { positionAt } from "../../src/match/position.ts";
+import { resultText } from "../../src/web/feed.ts";
 
 const script = (replies: Completion[]) => {
   let index = 0;
@@ -28,6 +31,41 @@ function loopInput() {
 }
 
 describe("match loop", () => {
+  it.each([0, 1] as const)("preserves a budget stop through persisted replay and coaching with first seat %s", async firstSeat => {
+    const store = openStore(":memory:");
+    stores.push(store);
+    const coach = store.createCoach({ email: "budget@example.test", displayName: "Coach", passwordHash: "x" });
+    const match = store.createPracticeMatch(coach.id, "tictactoe", "ai");
+    store.db.prepare("UPDATE matches SET first_seat = ? WHERE id = ?").run(firstSeat, match.id);
+    let calls = 0;
+    const input = { store, matchId: match.id, game: games.tictactoe,
+      complete: async (): Promise<Completion> => {
+        calls++;
+        return { error: "private-budget-detail", category: "budget" };
+      },
+    };
+    if (firstSeat === 1) expect(await playTurn(input)).toBe("continue");
+    expect(calls).toBe(0);
+    const prefix = store.events(match.id);
+    expect(await playTurn(input)).toBe("finished");
+    expect(calls).toBe(1);
+    expect(store.getMatch(match.id)).toMatchObject({
+      status: "finished", result: "forfeit", winner_seat: 1, forfeit_seat: 0, forfeit_cause: "budget_exhausted",
+    });
+    const events = store.parsedEvents(match.id);
+    expect(store.events(match.id).slice(0, prefix.length)).toEqual(prefix);
+    expect(events.filter(event => event.type === "result")).toHaveLength(1);
+    const replay = positionAt(games.tictactoe, firstSeat, events, 0, events.at(-1)!.seq);
+    expect(replay.result).toMatchObject({ forfeitCause: "budget_exhausted" });
+    expect(resultText(replay.result!, { "0": "Coach", "1": "Practice opponent" }).detail)
+      .toBe("Coach forfeited because the AI budget or request limit was reached.");
+    expect(coachingNotes(games.tictactoe, firstSeat, events, 0)[0].evidence).toContain("AI budget or request limit");
+    expect(JSON.stringify(events)).not.toContain("private-budget-detail");
+    expect(await playTurn(input)).toBe("finished");
+    expect(calls).toBe(1);
+    expect(store.parsedEvents(match.id)).toEqual(events);
+  });
+
   it("reports an unexpected exception and resumes from the committed log on a later start", async () => {
     const input = loopInput();
     const failure = new Error("publication failed");

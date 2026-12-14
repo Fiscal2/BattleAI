@@ -12,7 +12,7 @@ export const sitePassword = 'classroom-demo-local-only';
 const origin = 'http://127.0.0.1';
 
 /** Real workerd, D1 and SQLite DOs; every fixture owns and removes its storage. */
-export async function recoveryHarness() {
+export async function recoveryHarness({ openRouter } = {}) {
   const bundlePath = resolve(root, process.env.RECOVERY_WORKER_BUNDLE ?? 'worker-build/worker.js');
   const script = await readFile(bundlePath, 'utf8').catch(error => {
     throw new Error('Build the Worker first: npm run check:cloudflare (or set RECOVERY_WORKER_BUNDLE).', { cause: error });
@@ -44,6 +44,7 @@ export async function recoveryHarness() {
       // Generated in memory using the same local-only password as .dev.vars.
       SITE_PASSWORD_HASH: `scrypt:16384:8:5:${salt.toString('hex')}:${hash.toString('hex')}`,
       SITE_SESSION_SECRET: randomBytes(32).toString('hex'),
+      ...(openRouter ? { OPENROUTER_API_KEY: 'local-fixture-key-not-real' } : {}),
     },
     d1Databases: Object.fromEntries(config.d1_databases.map(db => [db.binding, `recovery-${db.binding}`])),
     durableObjects: Object.fromEntries(config.durable_objects.bindings.map(binding => [binding.name, {
@@ -53,6 +54,7 @@ export async function recoveryHarness() {
     assets: { directory: join(root, config.assets.directory), binding: config.assets.binding },
     // Never contact a model or any other external service, even on a regression.
     outboundService(request) {
+      if (openRouter && new URL(request.url).origin === 'https://openrouter.ai') return openRouter(request);
       unexpectedOutbound.push(request.url);
       return new Response('External network access is disabled in recovery tests.', { status: 502 });
     },
@@ -87,7 +89,7 @@ export async function recoveryHarness() {
     for (const filename of (await readdir(join(root, 'migrations'))).filter(name => name.endsWith('.sql')).sort()) {
       const sql = await readFile(join(root, 'migrations', filename), 'utf8');
       // Current migrations contain CREATE statements; keep trigger bodies intact.
-      const statements = sql.split(/;(?=\s*(?:--[^\n]*\n\s*)*(?:CREATE|$))/).filter(s => s.trim());
+      const statements = sql.split(/;(?=\s*(?:--[^\n]*\n\s*)*(?:CREATE|ALTER|$))/).filter(s => s.trim());
       await db.batch(statements.map(statement => db.prepare(statement)));
     }
   } catch (error) {

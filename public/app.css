@@ -541,6 +541,7 @@ form { margin: 0; }
 .preset-strategy { color: var(--muted); font-size: 12px; line-height: 1.5; }
 @media (forced-colors: active) { .preset-option input { appearance: auto; } }
 .match-mode { border: 0; padding: 24px 0 0; margin: 24px 0 0; min-width: 0; border-top: 1px solid var(--hairline); display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.match-mode.with-ai { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .match-mode legend { padding: 0; margin-bottom: 16px; font-size: 16px; }
 .match-mode label { display: grid; grid-template-columns: 20px 1fr; gap: 8px 10px; align-content: start; font-size: 14px; cursor: pointer; }
 .match-mode input { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--strong); }
@@ -554,5 +555,5 @@ form { margin: 0; }
 .suggested-instruction { background: var(--panel); border: 1px solid var(--surface-border); border-radius: 12px; padding: 20px; }
 .suggested-instruction p { margin: 0; font-size: 14px; line-height: 1.7; max-width: 72ch; }
 @media (max-width: 760px) {
-  .match-mode { grid-template-columns: 1fr; }
+  .match-mode, .match-mode.with-ai { grid-template-columns: 1fr; }
 }

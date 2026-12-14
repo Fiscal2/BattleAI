@@ -38,6 +38,68 @@ function setup(options: Partial<Parameters<typeof createApp>[0]> = {}) {
 const boot = (body: string) => JSON.parse(body.match(/<script id="boot" type="application\/json">(.*?)<\/script>/s)![1]);
 
 describe("Cloudflare-compatible HTTP app", () => {
+  it("opts into AI practice, passes frozen coaching only for the coach seat and preserves the engine on rematch", async () => {
+    const complete = vi.fn(demoCompleter);
+    const check = vi.fn(async () => null);
+    const f = setup({ complete, aiPractice: { model: "Gemini 3.8 Flash", check } });
+    await f.post("/agent", { persona: "AI snapshot marker", playbook: "Choose a legal move.", context: "First run" });
+    const listing = await f.get("/matches");
+    expect(listing.body).toContain('value="ranked" checked');
+    expect(listing.body).toContain('value="ai-practice"');
+    expect(listing.body).toContain("shared $5 AI allowance");
+    const created = await f.post("/matches", { gameId: "tictactoe", mode: "ai-practice" });
+    expect(created.statusCode).toBe(303);
+    const path = created.headers.location!;
+    const id = path.split("/").at(-1)!;
+    await vi.waitFor(() => expect(f.store.getMatch(id)?.status).toBe("finished"));
+    expect(f.store.getMatch(id)).toMatchObject({ mode: "practice", engine: "ai" });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalled();
+    for (const [messages] of complete.mock.calls) {
+      expect(messages[1].content).toContain("seat: 0");
+      expect(messages[1].content).toContain("AI snapshot marker");
+    }
+    const rendered = await f.get(path);
+    expect(rendered.body).toContain("AI practice · Unranked");
+    expect(rendered.body).toContain("Gemini 3.8 Flash");
+    expect(rendered.body).not.toContain("Ignored in demo mode");
+    expect(rendered.body).not.toContain("No AI calls are made");
+    expect((await f.get(`${path}/coaching`)).body).toContain("<strong>AI practice.</strong>");
+    const rematch = await f.post(`${path}/rematch`);
+    expect(rematch.statusCode).toBe(303);
+    const rematchId = rematch.headers.location!.split("/").at(-1)!;
+    expect(f.store.getMatch(rematchId)?.engine).toBe("ai");
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(f.store.getMatch(rematchId)?.status).toBe("finished"));
+    complete.mockClear();
+    const demo = await f.post("/matches", { gameId: "tictactoe", mode: "practice" });
+    const demoId = demo.headers.location!.split("/").at(-1)!;
+    await vi.waitFor(() => expect(f.store.getMatch(demoId)?.status).toBe("finished"));
+    expect(f.store.getMatch(demoId)?.engine).toBe("demo");
+    expect(complete).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalledTimes(2);
+    const demoRematch = await f.post(`${demo.headers.location}/rematch`);
+    const demoRematchId = demoRematch.headers.location!.split("/").at(-1)!;
+    expect(f.store.getMatch(demoRematchId)?.engine).toBe("demo");
+    await vi.waitFor(() => expect(f.store.getMatch(demoRematchId)?.status).toBe("finished"));
+  });
+
+  it("rejects unavailable AI before creating a match and leaves demo play available", async () => {
+    const check = vi.fn(async () => "Set a non-resetting key limit of at most $5.");
+    const f = setup({ aiPractice: { model: "Gemini 3.8 Flash", check } });
+    const denied = await f.post("/matches", { gameId: "four", mode: "ai-practice" });
+    expect(denied.statusCode).toBe(409);
+    expect(denied.body).toContain("AI practice unavailable");
+    expect(denied.body).toContain("Demo matches are still available");
+    expect(f.store.coachMatches(f.coach.id)).toEqual([]);
+    const demo = await f.post("/matches", { gameId: "four", mode: "ranked", engine: "ai" });
+    expect(demo.statusCode).toBe(303);
+    expect(f.store.getMatch(demo.headers.location!.split("/").at(-1)!)?.engine).toBe("demo");
+    const absent = setup();
+    expect((await absent.post("/matches", { gameId: "four", mode: "ai-practice" })).statusCode).toBe(409);
+    expect(absent.store.coachMatches(absent.coach.id)).toEqual([]);
+  });
+
   it("registers, logs in and logs out using injected passwords and deferred sessions", async () => {
     const f = setup({ secureCookies: true });
     const created = await f.app.inject({ method: "POST", url: "/register", payload: { email: "new@example.test", displayName: "New", password: "new-password" } });
