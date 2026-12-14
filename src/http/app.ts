@@ -143,7 +143,7 @@ export function createApp(input: {
 
   app.addHook("onSend", async (_request, reply, payload) => {
     if (input.demoMode && typeof payload === "string" && String(reply.getHeader("content-type")).startsWith("text/html")) {
-      return payload.replace('<main id="main" class="container" tabindex="-1">', '<main id="main" class="container" tabindex="-1"><aside class="panel" aria-label="Demo mode"><p class="body"><strong>Demo mode · Simulated matches and rankings.</strong> Deterministic baseline moves ignore persona, playbook, and context. No AI calls are made.</p></aside>');
+      return payload.replace('<main id="main" class="container" tabindex="-1">', '<main id="main" class="container" tabindex="-1"><aside class="demo-notice" aria-label="Demo mode"><p><strong>Demo mode · Simulated matches and rankings.</strong> Deterministic baseline moves ignore persona, playbook, and context. No AI calls are made.</p></aside>');
     }
     return payload;
   });
