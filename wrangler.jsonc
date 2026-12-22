@@ -26,7 +26,7 @@
     "tag": "v1",
     "new_sqlite_classes": ["MatchCoordinator", "DemoSession"]
   }],
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": { "crons": [] },
   "observability": { "enabled": true, "head_sampling_rate": 0.1 },
   "vars": { "DEMO_MODE": "true" }
 }

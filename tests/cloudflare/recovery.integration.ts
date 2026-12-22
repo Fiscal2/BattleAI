@@ -76,39 +76,48 @@ test('a gated HTTP-created match survives DO eviction and a complete workerd res
   assert.equal(harness.httpRequests, stoppedHttpAt, 'Recovery must happen without HTTP traffic that could call start()');
   assertCompleted(beforeRestart, finished);
   await assertServedFinalPosition(harness, finished);
-  await harness.scheduled(); // An ordinary reconciliation after completion must not add more events.
+  await (await harness.coordinator(matchId)).start(matchId); // Simulate a late reconnect.
   await delay(750);
   assert.deepEqual(await persisted(harness, matchId), finished);
   console.info(`eviction/restart recovered ${matchId}: ${beforeRestart.events.length} -> ${finished.events.length} persisted events; one result`);
 });
 
-test('the real scheduled handler discovers a D1 activation with no coordinator and completes it without a browser', { timeout: 60_000 }, async t => {
+test('prepared alarms recover practice and joined matches if the request dies after D1 activation', { timeout: 100_000 }, async t => {
   const harness = await recoveryHarness();
   t.onTestFinished(() => harness.close());
-  // Simulate only the crash gap: D1 activation committed before the HTTP route could call start().
   const db = await harness.database();
-  const store = openD1Store(db.withSession('first-primary'));
+  const store = openD1Store(db.withSession('first-primary'), async id => (await harness.coordinator(id)).prepare(id));
   const coach = await store.createCoach({ email: `gap-${randomUUID()}@example.test`, displayName: 'Unscheduled coach', passwordHash: 'unused-fixture' });
-  const match = await store.createPracticeMatch(coach.id, 'tictactoe');
-  const stranded = await persisted(harness, match.id);
-  assert.equal(stranded.match.status, 'active');
-  assert.deepEqual(stranded.events.map(event => event.type), ['seated', 'seated']);
-  assert.deepEqual(await harness.coordinators(), [], 'No coordinator or alarm was created by the fixture');
+  const guest = await store.createCoach({ email: `guest-${randomUUID()}@example.test`, displayName: 'Guest', passwordHash: 'unused-fixture' });
+  const ranked = await store.createMatch(coach.id, 'tictactoe');
+  assert.equal((await store.joinMatch(ranked.id, coach.id)).ok, false);
+  assert.deepEqual(await harness.coordinators(), [], 'An unjoined invitation needs no coordinator');
+  assert.equal((await store.joinMatch(ranked.id, guest.id)).ok, true);
+  const practice = await store.createPracticeMatch(coach.id, 'tictactoe');
+  const matches = await Promise.all([ranked, practice].map(m => persisted(harness, m.id)));
+  assert.equal((await harness.coordinators()).length, 2);
+  const abandoned = await store.createMatch(coach.id, 'tictactoe');
+  const coordinator = await harness.coordinator(abandoned.id);
+  const deadline = await coordinator.prepare(abandoned.id);
+  assert.ok(deadline > Date.now());
+  assert.equal(await coordinator.prepare(abandoned.id), deadline, 'Contending joins share the fallback');
+  // Neither activation gets the normal post-commit start() call.
+  await harness.restart();
   await delay(750);
-  assert.deepEqual(await persisted(harness, match.id), stranded, 'Negative control: activation alone cannot advance the match');
-  assert.equal(harness.httpRequests, 0);
-  const scheduled = await harness.scheduled();
-  assert.equal(scheduled.outcome, 'ok');
-  // Repeated scheduled delivery can only schedule alarms, never play a second concurrent turn.
-  await harness.scheduled();
-  const finished = await waitFor('scheduled reconciliation completes stranded match', () => persisted(harness, match.id), state => state.match.status === 'finished');
+  for (const before of matches) {
+    assert.equal(before.match.status, 'active');
+    assert.deepEqual(before.events.map(event => event.type), ['seated', 'seated']);
+    assert.deepEqual(await persisted(harness, before.match.id), before);
+  }
+  const completed = await Promise.all(matches.map(before =>
+    waitFor('startup fallback completes match', () => persisted(harness, before.match.id), state => state.match.status === 'finished', 90_000)));
   assert.equal(harness.httpRequests, 0, 'No browser or HTTP request participated in recovery');
-  assertCompleted(stranded, finished);
-  assert.equal((await harness.coordinators()).length, 1);
+  const retry = await harness.coordinator(abandoned.id);
+  assert.ok(await retry.prepare(abandoned.id) > Date.now(), 'An abandoned join must allow a fresh attempt after cleanup');
   await enterSite(harness);
-  await assertServedFinalPosition(harness, finished);
-  await harness.scheduled();
-  await delay(750);
-  assert.deepEqual(await persisted(harness, match.id), finished);
-  console.info(`scheduled recovery completed ${match.id}: 2 -> ${finished.events.length} persisted events; one result`);
+  for (const [i, finished] of completed.entries()) {
+    assertCompleted(matches[i], finished);
+    await assertServedFinalPosition(harness, finished);
+    assert.deepEqual(await persisted(harness, finished.match.id), finished);
+  }
 });

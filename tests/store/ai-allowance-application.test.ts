@@ -9,10 +9,12 @@ describe("application AI allowance preflight", () => {
   let env: Parameters<typeof serveApplication>[1];
   let cookie: string;
   let sourceId: string;
+  const prepare = vi.fn(async (_id: string) => Date.now() + 30_000);
   const start = vi.fn(async () => {});
   const network = vi.fn<typeof fetch>();
   beforeEach(async () => {
     fixture = await aiFixture("d1");
+    prepare.mockReset();
     start.mockClear();
     network.mockReset().mockImplementation(async () => Response.json({ data: {
       limit: 5, limit_remaining: 5, limit_reset: null, is_management_key: false, is_provisioning_key: false,
@@ -27,7 +29,7 @@ describe("application AI allowance preflight", () => {
       DEMO_MODE: "true", OPENROUTER_API_KEY: "synthetic-allowance-test-key",
       DB: { withSession: () => fixture.binding },
       AUTH: { getByName: () => ({ admit: async () => true }) },
-      MATCHES: { getByName: () => ({ start }) },
+      MATCHES: { getByName: () => ({ prepare, start }) },
     } as unknown as Parameters<typeof serveApplication>[1];
   }, 30_000);
   afterEach(async () => { vi.unstubAllGlobals(); await fixture?.close(); });
@@ -51,6 +53,7 @@ describe("application AI allowance preflight", () => {
       expect(await denied.text()).toContain("AI practice budget or request limit reached.");
     }
     expect(network).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     expect(await fixture.rows("SELECT * FROM matches")).toEqual(before);
     expect(await fixture.rows("SELECT COUNT(*) AS n, SUM(reserved_micros) AS micros FROM ai_requests")).toEqual(reservations);
@@ -59,6 +62,25 @@ describe("application AI allowance preflight", () => {
     expect((await fixture.store.getMatch(demo.headers.get("location")!.split("/").at(-1)!))?.engine).toBe("demo");
     expect(network).not.toHaveBeenCalled();
     expect(start).toHaveBeenCalledOnce();
+  });
+
+  it.each(["unavailable", "expired"])("leaves no active row when the startup alarm is %s", async problem => {
+    const host = await fixture.store.createCoach({ email: "host@example.test", displayName: "Host", passwordHash: "test" });
+    const invitation = await fixture.store.createMatch(host.id, "four");
+    if (problem === "expired") prepare.mockResolvedValue(Date.now() - 2000);
+    else prepare.mockImplementation(async () => { throw new Error("Coordinator unavailable"); });
+    for (const path of ["/matches", `/matches/${sourceId}/rematch`, `/matches/${invitation.id}/join`]) {
+      const response = await post(path);
+      if (problem === "expired" && path.endsWith("/join")) {
+        expect(response.status).toBe(409);
+        expect(await response.text()).toContain("try again in about 30 seconds");
+      } else expect(response.status).toBeGreaterThanOrEqual(500);
+      expect(await fixture.store.activeMatchIds()).toEqual([]);
+    }
+    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(start).not.toHaveBeenCalled();
+    expect((await fixture.store.getMatch(invitation.id))?.status).toBe("waiting");
+    expect(await fixture.store.seats(invitation.id)).toHaveLength(1);
   });
 
   it("allows exact local reservation headroom without consuming it during creation or rematch", async () => {

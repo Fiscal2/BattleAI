@@ -66,7 +66,8 @@ The `workers.dev` hostname requires no domain purchase. Keep the deployed commit
 - The front Worker checks access and routes requests. Dynamic rendering and authentication run in a Durable Object per browser session so they do not depend on the Free Worker's 10 ms CPU budget.
 - A small Fetch transport registers the existing application handlers. The Node build continues to use Fastify. Worker static assets avoid filesystem/native-module dependencies.
 - D1 batches commit related writes together. Conditional statements prevent concurrent joins from overwriting frozen snapshots, version saves serialize, and finishing a match is idempotent. Reads use a primary-first session.
-- One Durable Object per match advances one turn per alarm. Actions are persisted before scheduling subsequent work. Failure retries use persisted exponential backoff. A minute cron reconciles active matches after a failure between activation and scheduling.
+- When upgrading from the minute cron, verify there are no active matches before deploying. Keep `triggers.crons` explicitly empty in `wrangler.jsonc` and verify the deployed Worker has no Cron Triggers.
+- One Durable Object per match advances one turn per alarm. Actions are persisted before scheduling subsequent work. Failure retries use persisted exponential backoff. There is no recurring scan. Practice creation and valid joins arm a one-shot alarm before D1 activation. D1 admits the write for up to 30 seconds. A successful request moves the alarm forward to start play immediately. If the request dies, the alarm checks that match after about a minute and clears itself if activation failed. Waiting invitations require no timer.
 - Event streams last at most 24 seconds, then reconnect using the event cursor. Each has bounded database reads, closes at a terminal result and filters Fleet information for the viewer. This is a classroom demo rather than an unlimited streaming service.
 - The database limits active matches to 20 globally and pending matches to three per coach. Wait for an existing game to finish or join an existing invitation before creating more. Rate limits bound mutations and password attempts by IP/identity; they may also affect multiple visitors sharing an IP address.
 
@@ -78,7 +79,7 @@ Export the dedicated database before removing resources:
 npx wrangler d1 export DB --remote --output battleai-demo-backup.sql
 ```
 
-Keep that export private: it contains account and match data. Remove the **battleai** Worker and its cron, then the dedicated D1 database when its data is no longer needed. Check Durable Object namespace/storage removal in the Cloudflare dashboard. Do not delete unrelated account resources or change the account's plan. Rotating the access secrets immediately revokes access while retaining the data.
+Keep that export private: it contains account and match data. Remove the **battleai** Worker, then the dedicated D1 database when its data is no longer needed. Check Durable Object namespace/storage removal in the Cloudflare dashboard. Do not delete unrelated account resources or change the account's plan. Rotating the access secrets immediately revokes access while retaining the data.
 
 ## References
 

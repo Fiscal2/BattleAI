@@ -344,9 +344,9 @@ test("a truncated paid response consumes a fresh retry reservation and all charg
   assert.deepEqual(await reservations(harness), rows);
   assert.deepEqual(await persisted(harness, id), state);
   await assertReplay(harness, state, true);
-  await harness.scheduled();
+  await (await harness.coordinator(id)).start(id);
   await delay(750);
-  assert.equal(prompts.length, requestsBeforeRestart, "A terminal match must not retry paid calls after restart/reconciliation");
+  assert.equal(prompts.length, requestsBeforeRestart, "A late start after restart must not retry paid calls");
   assert.deepEqual(await reservations(harness), rows);
   assert.deepEqual(await persisted(harness, id), state);
 });
