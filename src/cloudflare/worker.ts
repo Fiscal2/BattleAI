@@ -35,10 +35,4 @@ export default {
     const key = createHash("sha256").update(identity).digest("hex");
     return env.AUTH.getByName(`session:${key}`).fetch(request);
   },
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    // Durable reconciliation closes the D1 activation -> DO scheduling gap even
-    // when every browser is closed. Admission limits bound this to 20 matches.
-    const result = await env.DB.prepare("SELECT id FROM matches WHERE status = 'active' LIMIT 20").all<{ id: string }>();
-    await Promise.all(result.results.map(({ id }) => env.MATCHES.getByName(id).start(id)));
-  },
 } satisfies ExportedHandler<Env>;

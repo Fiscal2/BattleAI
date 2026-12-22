@@ -14,7 +14,7 @@
     "test:e2e:serve": "tsx tests/e2e/server.ts",
     "types:cloudflare": "node scripts/prepare-cloudflare-local.mjs && wrangler types --include-runtime false",
     "check:cloudflare": "npm run types:cloudflare && tsc -p tsconfig.worker.json && wrangler deploy --dry-run --outdir worker-build",
-    "dev:cloudflare": "node scripts/prepare-cloudflare-local.mjs && npm run build && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8787 --test-scheduled",
+    "dev:cloudflare": "node scripts/prepare-cloudflare-local.mjs && npm run build && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8787",
     "test:cloudflare": "playwright test --config playwright.cloudflare.config.ts",
     "test:cloudflare:storage": "vitest run --config vitest.cloudflare.config.ts"
   },

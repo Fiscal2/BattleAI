@@ -109,9 +109,9 @@ export async function recoveryHarness({ openRouter } = {}) {
       await runtime.unsafeEvictDurableObject(config.name, 'MatchCoordinator', { name: matchId });
     },
     async coordinators() { return runtime.listDurableObjectIds('MatchCoordinator', config.name); },
-    async scheduled() {
-      const worker = await runtime.getWorker(config.name);
-      return worker.scheduled({ cron: config.triggers.crons[0], scheduledTime: Date.now() });
+    async coordinator(id) {
+      const matches = await runtime.getDurableObjectNamespace('MATCHES', config.name);
+      return matches.getByName(id);
     },
     async close() {
       try { await runtime.dispose(); }

@@ -55,7 +55,7 @@ function snapshotSql(owner: string) {
 }
 
 /** Migrations are applied by deployment tooling, never by a request. */
-export function openD1Store(db: D1Binding): AsyncStore {
+export function openD1Store(db: D1Binding, beforeActivate?: (matchId: string) => Promise<number>): AsyncStore {
   const now = () => new Date().toISOString();
   const statement = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values);
   async function all<T>(sql: string, ...values: unknown[]): Promise<T[]> {
@@ -170,6 +170,7 @@ export function openD1Store(db: D1Binding): AsyncStore {
     },
     async createPracticeMatch(coachId, gameId, engine = "demo") {
       const id = crypto.randomUUID();
+      const deadline = beforeActivate ? await beforeActivate(id) : null;
       const stamp = now();
       const bot: Snapshot = {
         persona: "Deterministic baseline practice opponent.",
@@ -179,8 +180,9 @@ export function openD1Store(db: D1Binding): AsyncStore {
       const results = await db.batch([
         statement(`INSERT INTO matches (id, game_id, engine, mode, status, first_seat, created_at, started_at)
           SELECT ?1, ?2, ?6, 'practice', 'active', ?3, ?4, ?4
-          WHERE ?5 <> ${practiceId} AND EXISTS (SELECT 1 FROM coaches c JOIN agents a ON a.coach_id = c.id WHERE c.id = ?5)`,
-          id, gameId, crypto.getRandomValues(new Uint8Array(1))[0] % 2, stamp, coachId, engine),
+          WHERE (?7 IS NULL OR unixepoch() * 1000 < ?7)
+            AND ?5 <> ${practiceId} AND EXISTS (SELECT 1 FROM coaches c JOIN agents a ON a.coach_id = c.id WHERE c.id = ?5)`,
+          id, gameId, crypto.getRandomValues(new Uint8Array(1))[0] % 2, stamp, coachId, engine, deadline),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json)
           SELECT ?1, 0, ?2, ${snapshotSql("?2")} WHERE EXISTS (SELECT 1 FROM matches WHERE id = ?1)`, id, coachId),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json)
@@ -192,7 +194,7 @@ export function openD1Store(db: D1Binding): AsyncStore {
         statement("SELECT * FROM matches WHERE id = ?", id),
       ]);
       const match = results[5].results[0] as MatchRow | undefined;
-      if (!match) throw new Error("Coach not found.");
+      if (!match) throw new Error(deadline !== null && deadline <= Date.now() ? "Match activation expired." : "Coach not found.");
       return match;
     },
     async createMatch(coachId, gameId, engine = "demo") {
@@ -233,6 +235,17 @@ export function openD1Store(db: D1Binding): AsyncStore {
       return (await events(matchId)).map(event => ({ ...event, payload: JSON.parse(event.payload_json) as Record<string, unknown> }));
     },
     async joinMatch(matchId, coachId) {
+      let deadline: number | null = null;
+      if (beforeActivate) {
+        // Avoid creating coordinators for arbitrary IDs or rejected invitations.
+        // The batch below still arbitrates concurrent joins atomically.
+        const candidate = await first<{ status: string; host: string }>(
+          "SELECT m.status, s.coach_id AS host FROM matches m JOIN seats s ON s.match_id = m.id AND s.seat = 0 WHERE m.id = ?", matchId);
+        if (!candidate) return { ok: false, error: "Match not found." };
+        if (candidate.status !== "waiting") return { ok: false, error: "Match is not open." };
+        if (candidate.host === coachId) return { ok: false, error: "You are already in this match." };
+        deadline = await beforeActivate(matchId);
+      }
       const stamp = now();
       const results = await db.batch([
         statement(`SELECT CASE
@@ -243,9 +256,10 @@ export function openD1Store(db: D1Binding): AsyncStore {
           ELSE NULL END AS error`, matchId, coachId),
         statement(`INSERT INTO seats (match_id, seat, coach_id, snapshot_json)
           SELECT ?1, 1, ?2, ${snapshotSql("?2")}
-          WHERE EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND status = 'waiting')
+          WHERE (?3 IS NULL OR unixepoch() * 1000 < ?3)
+            AND EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND status = 'waiting')
             AND NOT EXISTS (SELECT 1 FROM seats WHERE match_id = ?1 AND coach_id = ?2)
-            AND (SELECT COUNT(*) FROM seats WHERE match_id = ?1) = 1`, matchId, coachId),
+            AND (SELECT COUNT(*) FROM seats WHERE match_id = ?1) = 1`, matchId, coachId, deadline),
         statement(`UPDATE seats SET snapshot_json = ${snapshotSql("seats.coach_id")}
           WHERE match_id = ?1 AND seat = 0 AND changes() = 1`, matchId),
         statement(`UPDATE matches SET status = 'active', first_seat = ?2, started_at = ?3
@@ -257,7 +271,9 @@ export function openD1Store(db: D1Binding): AsyncStore {
           WHERE changes() = 1`, matchId, coachId, stamp),
       ]);
       const error = (results[0].results[0] as { error: string | null }).error;
-      return error ? { ok: false, error } : { ok: true };
+      if (error) return { ok: false, error };
+      if (!results[1].meta.changes) return { ok: false, error: "Match activation timed out. Please try again in about 30 seconds." };
+      return { ok: true };
     },
     async appendEvent(matchId, type, payload) {
       return (await eventInsert(matchId, type, payload, now()).all<EventRow>()).results[0];

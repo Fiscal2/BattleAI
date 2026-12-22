@@ -32,7 +32,8 @@ export async function serveApplication(request: Request, env: Env, ctx: Pick<Exe
           return new Response("Demo request limit reached. Please try again later.", { status: 429, headers: { "Retry-After": "60" } });
         }
       }
-      const store = openD1Store(env.DB.withSession("first-primary"));
+      const store = openD1Store(env.DB.withSession("first-primary"),
+        id => env.MATCHES.getByName(id).prepare(id));
       const events = MATCH_EVENTS.exec(url.pathname);
       if (events && (request.method === "GET" || request.method === "HEAD")) return eventStream(request, env, ctx, store, events[1]);
       const payload = request.method === "POST" ? await bodyText(request) : undefined;
